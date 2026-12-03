@@ -143,7 +143,7 @@ impl CollectionOwnershipClient {
         &mut self,
         req: &OwnershipRequest<'_>,
     ) -> Result<OwnershipResponseView<'_>, NipcError> {
-        self.call_with_timeout(req, 0)
+        raw::RawClient::call_collection_ownership(&mut self.inner, req)
     }
 
     pub fn call_with_timeout(

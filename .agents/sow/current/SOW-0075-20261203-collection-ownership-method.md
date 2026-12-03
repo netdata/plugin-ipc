@@ -170,7 +170,11 @@ Acceptance criteria evidence:
 - Codec interop: the four ownership files encode to identical bytes in C, Rust and Go and every language decodes the others' output (Linux arm64, 30 files, 6 decode pairs).
 - Typed interop: `tests/test_lookup_scale_interop.sh` passes 45/45 on baseline and on SHM, including the nine COLLECTION_OWNERSHIP pairs (Linux arm64).
 - Round-trip, rejection, every-prefix truncation, builder and dispatch tests in every language; fuzz targets registered in `tests/run-extended-fuzz.sh` (Go two, Rust via proptests, C harness).
-- Coverage: Go facade 100% and the new C codec and typed service files above 90% (C coverage script). Rust coverage was not measured locally; the CI coverage job measures it. The repository-wide coverage gates fail on macOS because of existing transport and SHM files below the bar; not caused by this change.
+- Coverage, line coverage per new file:
+  - C: codec 98.4% (CI coverage job); typed service file above 90% (C coverage script).
+  - Rust (CI coverage job): codec 99.8%, typed facade 90.9%, raw typed call 87.5% at review time. The facade now calls the raw no-timeout wrapper, which covers it, and leaves one line uncovered: the defensive overflow return after the request-capacity check, which the earlier configured-limit check makes unreachable.
+  - Go (`go test -coverpkg`): codec 92.3%, raw typed call 91.5%, typed facade 100%.
+  - The repository-wide coverage gates fail on macOS because of existing transport and SHM files below the bar; not caused by this change.
 
 Tests or equivalent validation:
 
@@ -212,7 +216,7 @@ Pull request bot review (cubic, 15 threads):
 - Go response fuzz target without re-encode check: added.
 - Rust abort test never reached a READY client: READY-client abort tests added in all three languages.
 - Ownership codec uses `lookup::common` helpers in Rust: rejected; the request reuses the lookup item directory and string layout by design, Go and C share the same helpers, and moving them is an equivalent rewrite.
-- Coverage claim without Rust evidence: qualified above.
+- Coverage claim without Rust evidence: per-file numbers recorded above, from the CI coverage artifact and a local Go run.
 - Codacy (analyzer-only): one unchecked `sync.Pool` type assertion, the same pattern as the apps and cgroups lookup dispatchers; the pool only holds that type. Left unchanged.
 
 Same-failure scan:
