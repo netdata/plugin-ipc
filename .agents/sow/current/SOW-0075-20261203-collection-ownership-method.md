@@ -156,6 +156,12 @@ Implementation choices within those decisions:
 - Linux arm64 interop run in a throwaway container: codec interop and the lookup-scale matrix pass, including the nine ownership pairs on baseline and SHM.
 - Independent review; findings and dispositions under Validation. Fixed: 32-bit test expectations in all three languages, missing Windows C typed-service tests, C fuzz canonical re-encode check, contract gaps (empty group, item order, trailing bytes, handler header values), method code 6 in the wire envelope table, Go zero-value builder guard, a weak Go facade assertion.
 
+### 2026-12-03 (pull request review and CI)
+
+- Bot review on the pull request: 15 findings, dispositions under Validation. Fixed: the Go and Rust typed clients grew their retained request buffer before checking the configured limit; the C typed client left the session READY when a pending abort ended a call; three contract sentences (status rules for `RELEASE`, duplicate delivery, Level 2 retry); test assertions and fuzz oracle gaps.
+- CI: the sanitizer, coverage, aarch64-gnu and CodeQL C jobs failed to link `test_uds` on the runners' newer glibc, which defines `__USE_TIME_BITS64` on 64-bit targets too; the test wrapper for `__sendmsg64` now also requires `__TIMESIZE == 32`, glibc's own redirect condition. `main` fails the same way. Reproduced and verified in an Ubuntu 26.10 container (glibc 2.44).
+- CI: the Go static analysis job installs the latest gosec, which reports G115 on two lines of `uds_send.go` (also on `main`) and on two lines of the ownership codec; all four conversions are bounded and now carry the repository's `#nosec G115` reason, or no longer convert.
+
 ## Validation
 
 Acceptance criteria evidence:
@@ -164,7 +170,7 @@ Acceptance criteria evidence:
 - Codec interop: the four ownership files encode to identical bytes in C, Rust and Go and every language decodes the others' output (Linux arm64, 30 files, 6 decode pairs).
 - Typed interop: `tests/test_lookup_scale_interop.sh` passes 45/45 on baseline and on SHM, including the nine COLLECTION_OWNERSHIP pairs (Linux arm64).
 - Round-trip, rejection, every-prefix truncation, builder and dispatch tests in every language; fuzz targets registered in `tests/run-extended-fuzz.sh` (Go two, Rust via proptests, C harness).
-- Coverage: the new codec and typed service files meet 90% (Go facade 100%, C coverage script). The repository-wide coverage gates fail on macOS because of existing transport and SHM files below the bar; not caused by this change.
+- Coverage: Go facade 100% and the new C codec and typed service files above 90% (C coverage script). Rust coverage was not measured locally; the CI coverage job measures it. The repository-wide coverage gates fail on macOS because of existing transport and SHM files below the bar; not caused by this change.
 
 Tests or equivalent validation:
 
@@ -184,12 +190,30 @@ Reviewer findings:
 - Approach: one independent reviewer (not the implementer) read the whole change in all three languages against the contract, the apps-lookup reference and the shared Level 2 code; Go tests were also run. Sufficient because the change is additive and the reviewer checked codec equivalence, hostile-input bounds, typed client and server behavior, and shared-code edits.
 - 32-bit expectations for item count `0xFFFFFFFF` (size arithmetic overflows first, giving BAD_ITEM_COUNT): fixed in all three languages.
 - Windows C typed-service tests missing while the Windows coverage script gates the file: added.
-- C abort before send leaves the client READY, unlike Go and Rust: kept; the C apps and cgroups lookups behave the same way. Recorded as an existing divergence for the upstream reviewer.
+- C abort before send leaves the client READY, unlike Go and Rust: first kept because the C apps and cgroups lookups behave the same way; fixed for ownership after the pull request review, since `docs/level2-typed-api.md` makes an abort end the session. The C lookups keep the divergence (follow-up mapping).
 - Contract gaps (empty group with zero or several groups, the same unit twice, trailing bytes and handler header values missing from the lists): fixed in the contract.
 - Method code 6 missing from `docs/level1-wire-envelope.md`: fixed.
 - Ownership typed interop runs only in the extended lookup-scale suite: kept, consistent with the lookups; codec bytes are compared by default.
 - Weak Go facade assertion: now asserts the specific error. C fuzz without canonical re-encode check: added. Go zero-value builder panic in `Finish`: guarded.
 - Codec equivalence, hostile-input bounds, typed client and server behavior, shared code and fixtures: no issues.
+
+Pull request bot review (cubic, 15 threads):
+
+- Interop `MaxRequestBatchItems: 1` with six items: rejected; the ownership request is one non-batch message and its item directory is not a Level 1 batch directory (contract, "Wire Shape"); the interop pairs pass with six items.
+- `RELEASE` always `RELEASED` against `PENDING`, `NO_GROUP`, `INVALID_UNIT`: contract sentence added; those statuses answer `RENEW` items only. Codecs already enforce it.
+- C builder `finish` accepts a status a handler wrote into `buf` directly: rejected; statuses enter only through `nipc_ownership_builder_set_status`, which validates, and the client decoder rejects unknown statuses.
+- Go and Rust grow the request scratch before the configured-limit check: fixed in both (the C client encodes only after its capacity check); regression tests failed first.
+- C abort before send leaves the client READY: fixed (above); regression tests in C, Rust and Go.
+- C retry after a capacity reconnect starts a fresh deadline: rejected; the retry gets the time left of the original deadline.
+- Level 2 doc says one call is exactly one request: fixed; the call may resend after a reconnect.
+- Fuzz script header still said 12 Go targets: fixed.
+- Idempotency sentence too strong: fixed; a stale duplicate extends a lease by at most `lease_ms`.
+- Rust handler-mistake test accepted any error: now asserts `BadLayout`.
+- Go response fuzz target without re-encode check: added.
+- Rust abort test never reached a READY client: READY-client abort tests added in all three languages.
+- Ownership codec uses `lookup::common` helpers in Rust: rejected; the request reuses the lookup item directory and string layout by design, Go and C share the same helpers, and moving them is an equivalent rewrite.
+- Coverage claim without Rust evidence: qualified above.
+- Codacy (analyzer-only): one unchecked `sync.Pool` type assertion, the same pattern as the apps and cgroups lookup dispatchers; the pool only holds that type. Left unchanged.
 
 Same-failure scan:
 
@@ -228,7 +252,7 @@ Lessons:
 
 Follow-up mapping:
 
-- For the upstream reviewer, not part of this change: the C apps and cgroups lookup clients encode the request at the start of the client send buffer and pass it as the payload; the SHM send moves the payload behind a header in the same buffer, so a retry sends the header bytes as payload. Observed on Linux x86_64 with a probe built on the existing test helpers: after a server restart, SHM lookup calls fail with BAD_LAYOUT and the next call with NOT_READY, while baseline retries succeed and the ownership client (which encodes on every attempt) retries correctly. The remaining-timeout helper is duplicated across three C service files; Rust apps lookup dispatch returns the builder error on handler failure where ownership returns HandlerFailed.
+- For the upstream reviewer, not part of this change: the C apps and cgroups lookup clients encode the request at the start of the client send buffer and pass it as the payload; the SHM send moves the payload behind a header in the same buffer, so a retry sends the header bytes as payload. Observed on Linux x86_64 with a probe built on the existing test helpers: after a server restart, SHM lookup calls fail with BAD_LAYOUT and the next call with NOT_READY, while baseline retries succeed and the ownership client (which encodes on every attempt) retries correctly. The C apps and cgroups lookup clients return ABORTED for an abort seen before sending without ending the session, unlike Go, Rust and the C ownership client. The remaining-timeout helper is duplicated across three C service files; Rust apps lookup dispatch returns the builder error on handler failure where ownership returns HandlerFailed.
 
 ## Outcome
 

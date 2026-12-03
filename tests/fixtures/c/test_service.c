@@ -8050,6 +8050,47 @@ static void test_collection_ownership_rejects_requests_locally(void)
     cleanup_all(svc);
 }
 
+static void test_collection_ownership_abort_ends_session(void)
+{
+    printf("Test 3m2: Collection ownership abort ends the session\n");
+    const char *svc = "svc_ownership_abort";
+    cleanup_all(svc);
+
+    __atomic_store_n(&g_ownership_handler_calls, 0, __ATOMIC_RELAXED);
+    lookup_server_thread_ctx_t sctx;
+    pthread_t tid;
+    start_ownership_server(&sctx, svc, ownership_test_handler, &tid);
+
+    nipc_client_ctx_t client;
+    nipc_client_config_t ccfg = default_client_config();
+    nipc_client_init(&client, TEST_RUN_DIR, svc, &ccfg);
+    nipc_client_refresh(&client);
+    check("ownership abort client ready", nipc_client_ready(&client));
+
+    nipc_client_abort(&client);
+    nipc_ownership_req_t req = ownership_test_request();
+    nipc_ownership_resp_view_t view;
+    check("ownership call with a pending abort is aborted",
+          nipc_client_call_collection_ownership(&client, &req, &view) ==
+              NIPC_ERR_ABORTED);
+    check("ownership abort marks the session broken",
+          client.state == NIPC_CLIENT_BROKEN);
+    check("ownership aborted request was not sent",
+          __atomic_load_n(&g_ownership_handler_calls, __ATOMIC_RELAXED) == 0);
+
+    nipc_client_clear_abort(&client);
+    nipc_client_refresh(&client);
+    check("ownership client ready after the abort is cleared",
+          nipc_client_ready(&client));
+    nipc_error_t err = nipc_client_call_collection_ownership(&client, &req, &view);
+    check("ownership call after abort ok",
+          err == NIPC_OK && ownership_view_matches(&view));
+
+    nipc_client_close(&client);
+    stop_lookup_server(&sctx, tid);
+    cleanup_all(svc);
+}
+
 static void test_collection_ownership_handler_mistakes(void)
 {
     printf("Test 3k: Collection ownership handler mistakes fail the call\n");
@@ -8276,6 +8317,7 @@ int main(void)
     test_collection_ownership_handler_mistakes(); printf("\n");
     test_collection_ownership_client_rejects_provider_bugs(); printf("\n");
     test_collection_ownership_retry_after_server_restart(); printf("\n");
+    test_collection_ownership_abort_ends_session(); printf("\n");
 #if defined(__linux__) || defined(__FreeBSD__)
     test_cgroups_lookup_call_shm(); printf("\n");
     test_apps_lookup_call_shm();   printf("\n");

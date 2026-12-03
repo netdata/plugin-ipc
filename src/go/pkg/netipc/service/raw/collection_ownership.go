@@ -27,18 +27,22 @@ func (c *Client) CallCollectionOwnershipWithTimeout(req *protocol.OwnershipReque
 	if err != nil {
 		return nil, err
 	}
+	if err := c.ensureReadyForLogicalLookup(); err != nil {
+		return nil, err
+	}
+	// One request is never split: a request above the configured limit
+	// fails with ErrOverflow before the client keeps a buffer for it.
+	if !c.lookupRequestCapacityCanReconnect(reqSize) {
+		return nil, protocol.ErrOverflow
+	}
 	reqBuf := ensureClientScratch(&c.requestBuf, reqSize)
 	reqLen, err := protocol.EncodeOwnershipRequest(req, reqBuf)
 	if err != nil {
 		return nil, err
 	}
 
-	if err := c.ensureReadyForLogicalLookup(); err != nil {
-		return nil, err
-	}
 	// The session send does not check the negotiated request limit, so the
-	// request must fit the session before it is sent. One request is never
-	// split: a request above the configured limit fails with ErrOverflow.
+	// request must fit the session before it is sent.
 	deadline := c.newLookupDeadline(timeoutMs)
 	if err := c.ensureLookupRequestCapacity(reqLen, deadline); err != nil {
 		return nil, err

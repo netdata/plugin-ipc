@@ -484,11 +484,23 @@ func FuzzDecodeOwnershipResponse(f *testing.F) {
 		if err != nil {
 			return
 		}
-		for i := uint32(0); i < view.ItemCount; i++ {
-			if _, serr := view.Status(i); serr != nil {
+		statuses := make([]uint16, view.ItemCount)
+		for i := range statuses {
+			status, serr := view.Status(uint32(i)) // #nosec G115 -- bounded by ItemCount.
+			if serr != nil {
 				t.Fatalf("status %d of a decoded response: %v", i, serr)
 			}
+			statuses[i] = status
 		}
 		_, _ = view.Status(view.ItemCount)
+		// The layout is canonical: a response that decodes re-encodes to the
+		// same bytes.
+		out := make([]byte, len(data))
+		n, err := EncodeOwnershipResponse(&OwnershipResponse{
+			ProviderInstance: view.ProviderInstance, LeaseMs: view.LeaseMs, RenewMs: view.RenewMs, Statuses: statuses,
+		}, out)
+		if err != nil || !bytes.Equal(out[:n], data) {
+			t.Fatalf("re-encode differs: err=%v", err)
+		}
 	})
 }

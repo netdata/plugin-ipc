@@ -107,8 +107,11 @@ these service contracts are defined in
 `collection-ownership` exposes the `COLLECTION_OWNERSHIP` method. A typed
 client sends its consumer identity and a list of units with a `RENEW` or
 `RELEASE` intent, and receives one ownership status per unit in request
-order. It is not a lookup: one public call is exactly one request and one
-response, without split, retry of a suffix, or stitching. A request larger
+order. It is not a lookup: one public call is one logical request and one
+response, without split, retry of a suffix, or stitching. Like every Level 2
+call it may resend the same request after a reconnect, so a server can
+handle a request more than once; the codec contract defines why that is
+safe. A request larger
 than the client's configured request payload limit fails with an overflow
 error, and callers split their units across calls. Typed clients must
 verify the response item count and that every `RELEASE` item, and no

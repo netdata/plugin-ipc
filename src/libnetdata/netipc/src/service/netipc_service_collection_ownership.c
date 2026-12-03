@@ -55,11 +55,8 @@ static nipc_error_t collection_ownership_call_attempt(nipc_client_ctx_t *ctx,
       s->response_payload_out, s->response_len_out, s->timeout_ms);
 }
 
-static nipc_error_t collection_ownership_remaining_timeout(
-    nipc_client_ctx_t *ctx, uint64_t deadline_ms, uint32_t *timeout_out) {
-  if (nipc_service_common_client_abort_requested(ctx))
-    return NIPC_ERR_ABORTED;
-
+static nipc_error_t collection_ownership_deadline_remaining(
+    uint64_t deadline_ms, uint32_t *timeout_out) {
   uint64_t now = nipc_service_platform_monotonic_ms();
   if (now >= deadline_ms)
     return NIPC_ERR_TIMEOUT;
@@ -67,6 +64,13 @@ static nipc_error_t collection_ownership_remaining_timeout(
   uint64_t remaining = deadline_ms - now;
   *timeout_out = remaining > UINT32_MAX ? UINT32_MAX : (uint32_t)remaining;
   return NIPC_OK;
+}
+
+static nipc_error_t collection_ownership_remaining_timeout(
+    nipc_client_ctx_t *ctx, uint64_t deadline_ms, uint32_t *timeout_out) {
+  if (nipc_service_common_client_abort_requested(ctx))
+    return NIPC_ERR_ABORTED;
+  return collection_ownership_deadline_remaining(deadline_ms, timeout_out);
 }
 
 nipc_error_t nipc_collection_ownership_remaining_timeout_for_tests(
@@ -112,9 +116,10 @@ collection_ownership_call(nipc_client_ctx_t *ctx,
   /* An oversized raw send grows the request capacity past the configured
    * limit and reconnects. One ownership request is never split, so a
    * request above the configured limit fails here, before anything is
-   * sent, and the client stays connected. */
+   * sent, and the client stays connected. A pending abort ends the call
+   * and the session here, as in every Level 2 call. */
   uint32_t timeout_ms;
-  err = collection_ownership_remaining_timeout(ctx, deadline_ms, &timeout_ms);
+  err = collection_ownership_deadline_remaining(deadline_ms, &timeout_ms);
   if (err != NIPC_OK)
     return err;
   err = nipc_service_platform_ensure_request_capacity(ctx, request_len,

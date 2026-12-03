@@ -226,7 +226,8 @@ Leases:
 Status rules:
 
 - A `RELEASE` item is always answered `RELEASED`, also when no such lease
-  exists.
+  exists. `PENDING`, `NO_GROUP` and `INVALID_UNIT` answer `RENEW` items
+  only.
 - A `RENEW` item is never answered `RELEASED`.
 - `PENDING` means the provider cannot decide yet, for example while it
   starts. A provider answers `PENDING`, not `NO_GROUP`, while its own
@@ -236,11 +237,12 @@ Status rules:
 Idempotency under at-least-once delivery:
 
 - Level 2 calls may deliver a request more than once. Every item states
-  the consumer's full current state for that unit, so handling it twice has
-  the same effect as handling it once.
-- A duplicated `RENEW` that the provider handles after a later `RELEASE`
-  starts the lease again. That lease ends after `lease_ms` without
-  renewal, so the effect is bounded by one lease.
+  the consumer's full current state for that unit, so a duplicate handled
+  before the consumer's next request has no further effect.
+- A stale duplicate is not harmless: a duplicated `RENEW` that the provider
+  handles after a later `RELEASE` starts the lease again. That lease ends
+  after `lease_ms` without renewal, so a stale duplicate extends a lease by
+  at most `lease_ms`.
 - A response reflects the provider's state when it handled the request.
   The next renewal corrects a stale answer.
 

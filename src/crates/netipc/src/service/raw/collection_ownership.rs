@@ -46,12 +46,17 @@ impl RawClient {
     ) -> Result<OwnershipResponseView<'_>, NipcError> {
         self.validate_method(METHOD_COLLECTION_OWNERSHIP)?;
         let req_size = protocol::ownership_request_size(req)?;
+        self.ensure_ready_for_logical_lookup()?;
+        // One request is never split: a request above the configured limit
+        // fails with `Overflow` before the client keeps a buffer for it.
+        if req_size > self.max_request_payload_bytes() as usize {
+            return Err(NipcError::Overflow);
+        }
         let req_len = {
             let req_buf = self.request_scratch(req_size);
             protocol::encode_ownership_request(req, req_buf)?
         };
 
-        self.ensure_ready_for_logical_lookup()?;
         // The session send does not check the negotiated request limit, so
         // the request must fit the session before it is sent.
         let deadline = self.lookup_deadline(timeout_ms)?;

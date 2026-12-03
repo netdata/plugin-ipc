@@ -73,8 +73,9 @@ func TestCollectionOwnershipCallErrors(t *testing.T) {
 	defer ts.stop()
 
 	tests := map[string]struct {
-		client  func() *Client
-		wantErr error
+		client    func() *Client
+		wantErr   error
+		wantState ClientState
 	}{
 		"client of another method": {
 			client: func() *Client {
@@ -82,13 +83,15 @@ func TestCollectionOwnershipCallErrors(t *testing.T) {
 				c.Refresh()
 				return c
 			},
-			wantErr: protocol.ErrBadLayout,
+			wantErr:   protocol.ErrBadLayout,
+			wantState: StateReady,
 		},
 		"client not connected": {
 			client: func() *Client {
 				return NewCollectionOwnershipClient(testRunDir, svc, testClientConfig())
 			},
-			wantErr: protocol.ErrNotReady,
+			wantErr:   protocol.ErrNotReady,
+			wantState: StateDisconnected,
 		},
 		"abort requested": {
 			client: func() *Client {
@@ -97,7 +100,9 @@ func TestCollectionOwnershipCallErrors(t *testing.T) {
 				c.Abort()
 				return c
 			},
-			wantErr: protocol.ErrAborted,
+			// An abort ends the call and the session, as for every Level 2 call.
+			wantErr:   protocol.ErrAborted,
+			wantState: StateBroken,
 		},
 	}
 
@@ -107,6 +112,9 @@ func TestCollectionOwnershipCallErrors(t *testing.T) {
 			defer client.Close()
 			if _, err := client.CallCollectionOwnership(testOwnershipRequest()); !errors.Is(err, tc.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tc.wantErr)
+			}
+			if state := client.Status().State; state != tc.wantState {
+				t.Fatalf("state = %v, want %v", state, tc.wantState)
 			}
 		})
 	}
@@ -142,6 +150,9 @@ func TestCollectionOwnershipCallRejectsRequestsLocally(t *testing.T) {
 			}
 			if !client.Ready() {
 				t.Fatalf("client not ready after a local rejection; status=%+v", client.Status())
+			}
+			if len(client.requestBuf) != 0 {
+				t.Fatalf("request scratch grew to %d bytes for a request rejected locally", len(client.requestBuf))
 			}
 		})
 	}

@@ -272,6 +272,11 @@ fn test_collection_ownership_rejects_oversized_request_unix() {
     assert!(size > limit, "request of {size} bytes");
     assert_eq!(client.call(&req).unwrap_err(), NipcError::Overflow);
     assert!(client.ready(), "client not ready after overflow");
+    assert_eq!(
+        client.inner.request_scratch_len(),
+        0,
+        "request scratch grew for a request rejected locally"
+    );
 
     let strings = RequestStrings::new(2);
     let items = strings.items();
@@ -306,8 +311,10 @@ fn test_collection_ownership_handler_mistakes_fail_the_call_unix() {
         let mut client = connect_ready(&service);
         let strings = RequestStrings::new(2);
         let items = strings.items();
+        // The server answers INTERNAL_ERROR, which the client reports as a
+        // bad layout.
         let result = client.call_with_timeout(&request(&items), 5000);
-        assert!(result.is_err(), "{name}: call succeeded");
+        assert_eq!(result.map(|_| ()), Err(NipcError::BadLayout), "{name}");
     }
 }
 
@@ -361,6 +368,29 @@ fn test_collection_ownership_not_ready_and_abort_unix() {
     client.clear_abort();
     client.close();
     assert_eq!(client.status().state, ClientState::Disconnected);
+}
+
+#[test]
+fn test_collection_ownership_abort_ends_ready_session_unix() {
+    let service = unique_service("ownership_abort");
+    let _server = TestServer::start(&service, handler(answer_owned));
+    let mut client = connect_ready(&service);
+
+    client.abort_handle().abort();
+    let strings = RequestStrings::new(2);
+    let items = strings.items();
+    let result = client.call_with_timeout(&request(&items), 5000);
+    assert_eq!(result.map(|_| ()), Err(NipcError::Aborted));
+    assert_eq!(client.status().state, ClientState::Broken);
+
+    client.clear_abort();
+    assert!(client.refresh());
+    assert!(
+        client.ready(),
+        "client not ready after the abort was cleared"
+    );
+    let view = client.call(&request(&items)).expect("call after abort");
+    assert_eq!(statuses(&view), want_statuses(&items));
 }
 
 #[test]
