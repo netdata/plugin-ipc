@@ -2,7 +2,7 @@
 
 package transportconfig
 
-import "github.com/netdata/plugin-ipc/go/pkg/netipc/transport/windows"
+import "github.com/netdata/plugin-ipc/src/go/pkg/netipc/transport/windows"
 
 func WindowsClient(config TypedConfig) windows.ClientConfig {
 	return windows.ClientConfig{

@@ -5,7 +5,7 @@
 package raw
 
 import (
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/transport/posix"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/transport/posix"
 )
 
 // NewCache creates a new L3 cache. Creates the underlying L2 client

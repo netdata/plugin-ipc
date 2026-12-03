@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/internal/monotime"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/internal/monotime"
 )
 
 func TestReceiveClosedSession(t *testing.T) {

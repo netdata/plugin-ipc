@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"errors"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
 )
 
 // CgroupsLookupHandler serves a single CGROUPS_LOOKUP service kind. The request

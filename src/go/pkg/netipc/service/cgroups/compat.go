@@ -4,7 +4,7 @@
 // New code should prefer package cgroups_snapshot.
 package cgroups
 
-import snapshot "github.com/netdata/plugin-ipc/go/pkg/netipc/service/cgroups_snapshot"
+import snapshot "github.com/netdata/plugin-ipc/src/go/pkg/netipc/service/cgroups_snapshot"
 
 type ClientState = snapshot.ClientState
 

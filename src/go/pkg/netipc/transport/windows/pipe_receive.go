@@ -7,9 +7,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/internal/monotime"
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/transport/internal/framing"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/internal/monotime"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/transport/internal/framing"
 )
 
 const receiveAbortPollMs uint32 = 100

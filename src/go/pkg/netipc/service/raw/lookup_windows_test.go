@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/internal/monotime"
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
-	windows "github.com/netdata/plugin-ipc/go/pkg/netipc/transport/windows"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/internal/monotime"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
+	windows "github.com/netdata/plugin-ipc/src/go/pkg/netipc/transport/windows"
 )
 
 func winTestCgroupsLookupHandler(req *protocol.CgroupsLookupRequestView, builder *protocol.CgroupsLookupBuilder) bool {

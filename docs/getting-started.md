@@ -130,8 +130,8 @@ client.close();
 ### Go
 
 ```go
-import cgroups "github.com/netdata/plugin-ipc/go/pkg/netipc/service/cgroups_snapshot"
-import "github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
+import cgroups "github.com/netdata/plugin-ipc/src/go/pkg/netipc/service/cgroups_snapshot"
+import "github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
 
 config := cgroups.ClientConfig{
     SupportedProfiles:       protocol.ProfileBaseline,

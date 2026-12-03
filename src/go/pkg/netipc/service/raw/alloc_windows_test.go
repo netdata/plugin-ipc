@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/transport/windows"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/transport/windows"
 )
 
 // Typed calls on an established session, client and server in this

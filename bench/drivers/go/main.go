@@ -23,10 +23,10 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
-	cgroups "github.com/netdata/plugin-ipc/go/pkg/netipc/service/cgroups_snapshot"
-	rawsvc "github.com/netdata/plugin-ipc/go/pkg/netipc/service/raw"
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/transport/posix"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
+	cgroups "github.com/netdata/plugin-ipc/src/go/pkg/netipc/service/cgroups_snapshot"
+	rawsvc "github.com/netdata/plugin-ipc/src/go/pkg/netipc/service/raw"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/transport/posix"
 )
 
 // ---------------------------------------------------------------------------

@@ -128,7 +128,7 @@ run rsync -a \
 run rsync -a "$UPSTREAM_ROOT/src/go/pkg/netipc/" "$UP_GO/"
 run rsync -a "$NETDATA_ROOT/src/go/pkg/netipc/" "$ND_GO/"
 
-UPSTREAM_GO_IMPORT='github.com/netdata/plugin-ipc/go/pkg/netipc'
+UPSTREAM_GO_IMPORT='github.com/netdata/plugin-ipc/src/go/pkg/netipc'
 NETDATA_GO_IMPORT='github.com/netdata/netdata/go/plugins/pkg/netipc'
 
 while IFS= read -r -d '' file; do

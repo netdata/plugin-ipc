@@ -7,7 +7,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
 )
 
 // A receive that consumed part of a message cannot leave the session

@@ -2,7 +2,7 @@
 
 package transportconfig
 
-import "github.com/netdata/plugin-ipc/go/pkg/netipc/transport/posix"
+import "github.com/netdata/plugin-ipc/src/go/pkg/netipc/transport/posix"
 
 func PosixClient(config TypedConfig) posix.ClientConfig {
 	return posix.ClientConfig{

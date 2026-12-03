@@ -4,8 +4,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/internal/monotime"
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/internal/monotime"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
 )
 
 const clientShmAttachRetryInterval = 5 * time.Millisecond

@@ -7,7 +7,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/internal/monotime"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/internal/monotime"
 )
 
 // Role distinguishes client vs server sessions.

@@ -247,7 +247,7 @@ Load this skill for any task involving:
    ```bash
    (
      cd /path/to/netdata || exit 1
-     pat='github.com/netdata/plugin-ipc/go'
+     pat='github.com/netdata/plugin-ipc/src/go'
      files=$(grep -rl "$pat" src/go/pkg/netipc --include='*.go'); rc=$?
      [ "$rc" -le 1 ] || exit "$rc"
      if [ -n "$files" ]; then
