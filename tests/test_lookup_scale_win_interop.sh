@@ -2,9 +2,9 @@
 #
 # Cross-language Level 2 lookup-scale and mixed-status interop tests (Windows).
 #
-# Runs APPS_LOOKUP and CGROUPS_LOOKUP scale and mixed-status cases across all
-# directed C/Rust/Go client/server pairs using the Windows interop_service
-# fixtures.
+# Runs APPS_LOOKUP and CGROUPS_LOOKUP scale and mixed-status cases, and the
+# COLLECTION_OWNERSHIP fixture exchange, across all directed C/Rust/Go
+# client/server pairs using the Windows interop_service fixtures.
 
 set -euo pipefail
 
@@ -163,6 +163,7 @@ main() {
     run_matrix_for_method cgroups "CGROUPS_LOOKUP scale"
     run_matrix_for_method apps-mixed "APPS_LOOKUP mixed status" "5 items"
     run_matrix_for_method cgroups-mixed "CGROUPS_LOOKUP mixed status" "5 items"
+    run_matrix_for_method ownership "COLLECTION_OWNERSHIP" "6 items"
 
     echo -e "=== Results: ${GREEN}${PASS} passed${NC}, ${RED}${FAIL} failed${NC}, ${YELLOW}${SKIP} skipped${NC} ==="
     [[ $FAIL -eq 0 ]]

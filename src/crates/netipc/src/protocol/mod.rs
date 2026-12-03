@@ -7,12 +7,14 @@
 //! that buffer lives. Copy immediately if the data is needed later.
 
 mod cgroups_snapshot;
+mod collection_ownership;
 mod increment;
 mod lookup;
 mod string_reverse;
 
 // Re-export all public symbols from submodules.
 pub use cgroups_snapshot::*;
+pub use collection_ownership::*;
 pub use increment::*;
 pub use lookup::*;
 pub use string_reverse::*;
@@ -58,6 +60,7 @@ pub const METHOD_CGROUPS_SNAPSHOT: u16 = 2;
 pub const METHOD_STRING_REVERSE: u16 = 3;
 pub const METHOD_CGROUPS_LOOKUP: u16 = 4;
 pub const METHOD_APPS_LOOKUP: u16 = 5;
+pub const METHOD_COLLECTION_OWNERSHIP: u16 = 6;
 
 // Profile bits
 pub const PROFILE_BASELINE: u32 = 0x01;

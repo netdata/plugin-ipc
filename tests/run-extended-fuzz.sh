@@ -69,7 +69,7 @@ fail() {
 }
 
 # ---------------------------------------------------------------------------
-#  Go fuzz targets (12 targets x FUZZTIME seconds each)
+#  Go fuzz targets (14 targets x FUZZTIME seconds each)
 # ---------------------------------------------------------------------------
 
 run_go_fuzz() {
@@ -87,6 +87,8 @@ run_go_fuzz() {
         FuzzDecodeCgroupsLookupResponse
         FuzzDecodeAppsLookupRequest
         FuzzDecodeAppsLookupResponse
+        FuzzDecodeOwnershipRequest
+        FuzzDecodeOwnershipResponse
         FuzzBatchDirDecode
         FuzzBatchItemGet
     )

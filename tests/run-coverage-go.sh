@@ -44,6 +44,7 @@ PACKAGES=(
     "./pkg/netipc/service/raw/"
     "./pkg/netipc/service/apps_lookup/"
     "./pkg/netipc/service/cgroups_lookup/"
+    "./pkg/netipc/service/collection_ownership/"
     "./pkg/netipc/transport/posix/"
     "./pkg/netipc/service/cgroups_snapshot/"
 )

@@ -26,6 +26,7 @@ authoritative:
 - [docs/codec-cgroups-snapshot.md](codec-cgroups-snapshot.md)
 - [docs/codec-cgroups-lookup.md](codec-cgroups-lookup.md)
 - [docs/codec-apps-lookup.md](codec-apps-lookup.md)
+- [docs/codec-collection-ownership.md](codec-collection-ownership.md)
 
 ## Linux 32-bit timeout validation
 
@@ -108,9 +109,11 @@ Current implemented layers:
 Important current product facts:
 
 - Public typed service facades include `cgroups-snapshot`,
-  `cgroups-lookup`, and `apps-lookup`.
+  `cgroups-lookup`, `apps-lookup`, and `collection-ownership`.
 - `cgroups-lookup` enriches specific cgroup paths.
 - `apps-lookup` enriches specific PIDs and returns joined cgroup state.
+- `collection-ownership` lets a collecting process renew and release leases
+  on the units it collects and learn whether this host owns each unit.
 - The repo also contains internal raw/test service helpers for `increment` and
   `string-reverse`, but those are not the production public Netdata-facing
   service contract.
@@ -124,6 +127,7 @@ Relevant implementation roots:
   - [src/libnetdata/netipc/src/service/netipc_service_cgroups_snapshot.c](../src/libnetdata/netipc/src/service/netipc_service_cgroups_snapshot.c)
   - [src/libnetdata/netipc/src/service/netipc_service_cgroups_lookup.c](../src/libnetdata/netipc/src/service/netipc_service_cgroups_lookup.c)
   - [src/libnetdata/netipc/src/service/netipc_service_apps_lookup.c](../src/libnetdata/netipc/src/service/netipc_service_apps_lookup.c)
+  - [src/libnetdata/netipc/src/service/netipc_service_collection_ownership.c](../src/libnetdata/netipc/src/service/netipc_service_collection_ownership.c)
   - [src/libnetdata/netipc/src/service/netipc_service_posix_client*.c](../src/libnetdata/netipc/src/service/)
   - [src/libnetdata/netipc/src/service/netipc_service_posix_server*.c](../src/libnetdata/netipc/src/service/)
   - [src/libnetdata/netipc/src/service/netipc_service_win_client*.c](../src/libnetdata/netipc/src/service/)
@@ -132,11 +136,13 @@ Relevant implementation roots:
   - [src/crates/netipc/src/service/cgroups_snapshot.rs](../src/crates/netipc/src/service/cgroups_snapshot.rs)
   - [src/crates/netipc/src/service/cgroups_lookup.rs](../src/crates/netipc/src/service/cgroups_lookup.rs)
   - [src/crates/netipc/src/service/apps_lookup.rs](../src/crates/netipc/src/service/apps_lookup.rs)
+  - [src/crates/netipc/src/service/collection_ownership.rs](../src/crates/netipc/src/service/collection_ownership.rs)
   - [src/crates/netipc/src/service/cgroups.rs](../src/crates/netipc/src/service/cgroups.rs) preserves the historical cgroups-snapshot module path with re-exports.
 - Go public service API:
   - [src/go/pkg/netipc/service/cgroups_snapshot/](../src/go/pkg/netipc/service/cgroups_snapshot/)
   - [src/go/pkg/netipc/service/cgroups_lookup/](../src/go/pkg/netipc/service/cgroups_lookup/)
   - [src/go/pkg/netipc/service/apps_lookup/](../src/go/pkg/netipc/service/apps_lookup/)
+  - [src/go/pkg/netipc/service/collection_ownership/](../src/go/pkg/netipc/service/collection_ownership/)
   - [src/go/pkg/netipc/service/cgroups/](../src/go/pkg/netipc/service/cgroups/) preserves the historical cgroups-snapshot import path with aliases.
 - Internal raw helpers used to build public typed services:
   - [src/crates/netipc/src/service/raw.rs](../src/crates/netipc/src/service/raw.rs)
@@ -149,7 +155,8 @@ Important current limitation:
 
 - the public typed API is not generic yet
 - today, the production public typed facades are explicit per service:
-  `cgroups-snapshot`, `cgroups-lookup`, and `apps-lookup`
+  `cgroups-snapshot`, `cgroups-lookup`, `apps-lookup`, and
+  `collection-ownership`
 - in C, that means each public typed call/server surface is still shaped
   by its method, not by a generic router
 - if you need a brand-new typed service, the work starts in the upstream

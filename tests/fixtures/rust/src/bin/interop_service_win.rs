@@ -6,6 +6,10 @@
 //!   interop_service_win client <run_dir> <service_name>
 
 #[cfg(windows)]
+#[path = "../ownership_fixture.rs"]
+mod ownership_fixture;
+
+#[cfg(windows)]
 use netipc::protocol::{
     APPS_CGROUP_HOST_ROOT, APPS_CGROUP_KNOWN, APPS_CGROUP_UNKNOWN_RETRY_LATER, CGROUP_LOOKUP_KNOWN,
     CGROUP_LOOKUP_OVERSIZED_ITEM, CGROUP_LOOKUP_UNKNOWN_PERMANENT,
@@ -16,7 +20,11 @@ use netipc::protocol::{
 #[cfg(windows)]
 use netipc::service::cgroups::{CgroupsClient, ClientConfig, Handler, ManagedServer, ServerConfig};
 #[cfg(windows)]
+use netipc::service::collection_ownership::{self, CollectionOwnershipClient};
+#[cfg(windows)]
 use netipc::service::{apps_lookup, cgroups_lookup};
+#[cfg(windows)]
+use ownership_fixture::{LEASE_MS, PROVIDER_INSTANCE, RENEW_MS};
 #[cfg(windows)]
 use std::thread;
 #[cfg(windows)]
@@ -34,6 +42,8 @@ const LOOKUP_SCALE_REQUEST_PAYLOAD_BYTES: u32 = 8192;
 const LOOKUP_SCALE_CALL_TIMEOUT_MS: u32 = 120_000;
 #[cfg(windows)]
 const LOOKUP_MIXED_ITEMS: usize = 5;
+#[cfg(windows)]
+const OWNERSHIP_PAYLOAD_BYTES: u32 = 4096;
 
 /// NIPC_PROFILE env var: "shm" enables SHM_HYBRID|BASELINE, default BASELINE only.
 #[cfg(windows)]
@@ -516,6 +526,121 @@ fn run_apps_mixed_server(run_dir: &str, service: &str) -> i32 {
 }
 
 #[cfg(windows)]
+fn ownership_server_config() -> collection_ownership::ServerConfig {
+    let profiles = detect_profiles();
+    collection_ownership::ServerConfig {
+        supported_profiles: profiles,
+        preferred_profiles: profiles,
+        max_request_payload_bytes: OWNERSHIP_PAYLOAD_BYTES,
+        max_request_batch_items: 1,
+        max_response_payload_bytes: OWNERSHIP_PAYLOAD_BYTES,
+        auth_token: AUTH_TOKEN,
+    }
+}
+
+#[cfg(windows)]
+fn ownership_client_config() -> collection_ownership::ClientConfig {
+    let profiles = detect_profiles();
+    collection_ownership::ClientConfig {
+        supported_profiles: profiles,
+        preferred_profiles: profiles,
+        max_request_payload_bytes: OWNERSHIP_PAYLOAD_BYTES,
+        max_request_batch_items: 1,
+        max_response_payload_bytes: OWNERSHIP_PAYLOAD_BYTES,
+        auth_token: AUTH_TOKEN,
+    }
+}
+
+/// Answers the fixture request with the fixture statuses. Any request that
+/// differs from the fixture fails the call.
+#[cfg(windows)]
+fn ownership_handler() -> collection_ownership::Handler {
+    collection_ownership::Handler {
+        handle: Some(std::sync::Arc::new(|request, builder| {
+            if ownership_fixture::check_request(request).is_err() {
+                return false;
+            }
+            builder.set_header(PROVIDER_INSTANCE, LEASE_MS, RENEW_MS);
+            for i in 0..request.item_count {
+                let status = ownership_fixture::STATUSES[i as usize];
+                if builder.set_status(i, status).is_err() {
+                    return false;
+                }
+            }
+            true
+        })),
+    }
+}
+
+#[cfg(windows)]
+fn run_ownership_server(run_dir: &str, service: &str) -> i32 {
+    let mut server = collection_ownership::ManagedServer::with_workers(
+        run_dir,
+        service,
+        ownership_server_config(),
+        ownership_handler(),
+        2,
+    );
+    let stop_flag = server.running_flag();
+    let wake_run_dir = run_dir.to_string();
+    let wake_service = service.to_string();
+    let wake_config = ownership_client_config();
+
+    let listening = server.listening_signal();
+    serve(
+        listening,
+        stop_flag,
+        Duration::from_secs(120),
+        move || {
+            let mut wake =
+                CollectionOwnershipClient::new(&wake_run_dir, &wake_service, wake_config);
+            let _ = wake.refresh();
+        },
+        move || server.run(),
+    )
+}
+
+/// Sends the fixture request, then the probe, and checks both answers.
+#[cfg(windows)]
+fn run_ownership_client(run_dir: &str, service: &str) -> i32 {
+    let mut client = CollectionOwnershipClient::new(run_dir, service, ownership_client_config());
+    client.refresh();
+    if !client.ready() {
+        eprintln!("ownership client: not ready");
+        return 1;
+    }
+
+    let result = (|| -> Result<(), String> {
+        for probe in [false, true] {
+            let req = if probe {
+                ownership_fixture::probe()
+            } else {
+                ownership_fixture::request()
+            };
+            let view = client
+                .call(&req)
+                .map_err(|err| format!("ownership client: call (probe={probe}) failed: {err:?}"))?;
+            ownership_fixture::check_response(&view, probe)
+                .map_err(|err| format!("ownership client: response (probe={probe}): {err}"))?;
+        }
+        Ok(())
+    })();
+
+    client.close();
+    match result {
+        Ok(()) => {
+            println!("PASS");
+            0
+        }
+        Err(err) => {
+            eprintln!("{err}");
+            println!("FAIL");
+            1
+        }
+    }
+}
+
+#[cfg(windows)]
 fn run_cgroups_mixed_server(run_dir: &str, service: &str) -> i32 {
     let mut server = cgroups_lookup::ManagedServer::with_workers(
         run_dir,
@@ -946,7 +1071,7 @@ fn main() {
         let args: Vec<String> = std::env::args().collect();
         if args.len() != 4 {
             eprintln!(
-                "Usage: {} <server|client|apps-server|apps-client|cgroups-server|cgroups-client|apps-mixed-server|apps-mixed-client|cgroups-mixed-server|cgroups-mixed-client> <run_dir> <service_name>",
+                "Usage: {} <server|client|apps-server|apps-client|cgroups-server|cgroups-client|apps-mixed-server|apps-mixed-client|cgroups-mixed-server|cgroups-mixed-client|ownership-server|ownership-client> <run_dir> <service_name>",
                 args[0]
             );
             std::process::exit(1);
@@ -967,6 +1092,8 @@ fn main() {
             "apps-mixed-client" => run_apps_mixed_client(run_dir, service),
             "cgroups-mixed-server" => run_cgroups_mixed_server(run_dir, service),
             "cgroups-mixed-client" => run_cgroups_mixed_client(run_dir, service),
+            "ownership-server" => run_ownership_server(run_dir, service),
+            "ownership-client" => run_ownership_client(run_dir, service),
             _ => {
                 eprintln!("Unknown mode: {}", mode);
                 1

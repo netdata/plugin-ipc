@@ -21,32 +21,32 @@ pub struct LookupLabelView<'a> {
 }
 
 #[inline]
-pub(super) fn u16_at(buf: &[u8], off: usize) -> u16 {
+pub(in crate::protocol) fn u16_at(buf: &[u8], off: usize) -> u16 {
     u16::from_ne_bytes(buf[off..off + 2].try_into().unwrap())
 }
 
 #[inline]
-pub(super) fn u32_at(buf: &[u8], off: usize) -> u32 {
+pub(in crate::protocol) fn u32_at(buf: &[u8], off: usize) -> u32 {
     u32::from_ne_bytes(buf[off..off + 4].try_into().unwrap())
 }
 
 #[inline]
-pub(super) fn u64_at(buf: &[u8], off: usize) -> u64 {
+pub(in crate::protocol) fn u64_at(buf: &[u8], off: usize) -> u64 {
     u64::from_ne_bytes(buf[off..off + 8].try_into().unwrap())
 }
 
 #[inline]
-pub(super) fn put_u16(buf: &mut [u8], off: usize, value: u16) {
+pub(in crate::protocol) fn put_u16(buf: &mut [u8], off: usize, value: u16) {
     buf[off..off + 2].copy_from_slice(&value.to_ne_bytes());
 }
 
 #[inline]
-pub(super) fn put_u32(buf: &mut [u8], off: usize, value: u32) {
+pub(in crate::protocol) fn put_u32(buf: &mut [u8], off: usize, value: u32) {
     buf[off..off + 4].copy_from_slice(&value.to_ne_bytes());
 }
 
 #[inline]
-pub(super) fn put_u64(buf: &mut [u8], off: usize, value: u64) {
+pub(in crate::protocol) fn put_u64(buf: &mut [u8], off: usize, value: u64) {
     buf[off..off + 8].copy_from_slice(&value.to_ne_bytes());
 }
 
@@ -62,7 +62,7 @@ pub(super) fn source_string_invalid(bytes: &[u8], require_non_empty: bool) -> bo
     (require_non_empty && bytes.is_empty()) || bytes.contains(&0)
 }
 
-pub(super) fn validate_lookup_dir(
+pub(in crate::protocol) fn validate_lookup_dir(
     buf: &[u8],
     dir_start: usize,
     item_count: u32,
@@ -108,7 +108,7 @@ pub(super) fn validate_lookup_dir(
     Ok(())
 }
 
-pub(super) fn lookup_string<'a>(
+pub(in crate::protocol) fn lookup_string<'a>(
     item: &'a [u8],
     hdr_size: usize,
     offset: usize,
@@ -141,7 +141,7 @@ pub(super) fn overlap(a_start: usize, a_end: usize, b_start: usize, b_end: usize
     a_start < b_end && b_start < a_end
 }
 
-pub(super) fn checked_subslice<'a>(
+pub(in crate::protocol) fn checked_subslice<'a>(
     buf: &'a [u8],
     base: usize,
     offset: usize,
@@ -152,7 +152,10 @@ pub(super) fn checked_subslice<'a>(
     buf.get(start..end).ok_or(NipcError::OutOfBounds)
 }
 
-pub(super) fn lookup_data_offset(hdr_size: usize, item_count: u32) -> Result<usize, NipcError> {
+pub(in crate::protocol) fn lookup_data_offset(
+    hdr_size: usize,
+    item_count: u32,
+) -> Result<usize, NipcError> {
     (item_count as usize)
         .checked_mul(LOOKUP_DIR_ENTRY_SIZE)
         .and_then(|v| hdr_size.checked_add(v))

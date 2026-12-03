@@ -74,6 +74,7 @@ add_library(netipc_protocol STATIC
     src/libnetdata/netipc/src/protocol/netipc_protocol_lookup_common.c
     src/libnetdata/netipc/src/protocol/netipc_protocol_cgroups_lookup.c
     src/libnetdata/netipc/src/protocol/netipc_protocol_apps_lookup.c
+    src/libnetdata/netipc/src/protocol/netipc_protocol_collection_ownership.c
 )
 target_include_directories(netipc_protocol PUBLIC
     src/libnetdata/netipc/include
@@ -115,6 +116,7 @@ if(NOT NETIPC_WINDOWS_RUNTIME)
             src/libnetdata/netipc/src/service/netipc_service_cgroups_snapshot.c
             src/libnetdata/netipc/src/service/netipc_service_cgroups_lookup.c
             src/libnetdata/netipc/src/service/netipc_service_apps_lookup.c
+            src/libnetdata/netipc/src/service/netipc_service_collection_ownership.c
             src/libnetdata/netipc/src/service/netipc_service.c
             src/libnetdata/netipc/src/service/netipc_service_posix_client.c
             src/libnetdata/netipc/src/service/netipc_service_posix_client_connect.c
@@ -162,6 +164,7 @@ if(NETIPC_WINDOWS_RUNTIME)
         src/libnetdata/netipc/src/service/netipc_service_cgroups_snapshot.c
         src/libnetdata/netipc/src/service/netipc_service_cgroups_lookup.c
         src/libnetdata/netipc/src/service/netipc_service_apps_lookup.c
+        src/libnetdata/netipc/src/service/netipc_service_collection_ownership.c
         src/libnetdata/netipc/src/service/netipc_service_win.c
         src/libnetdata/netipc/src/service/netipc_service_win_client.c
         src/libnetdata/netipc/src/service/netipc_service_win_client_connect.c

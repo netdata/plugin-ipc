@@ -78,6 +78,7 @@ src/
         increment.rs          # increment codec
         string_reverse.rs     # string-reverse codec
         cgroups_snapshot.rs   # cgroups-snapshot codec
+        collection_ownership.rs # collection-ownership codec
         lookup/               # Lookup codec family
           common.rs           # Shared lookup helpers
           cgroups_lookup.rs   # cgroups lookup codec
@@ -90,6 +91,7 @@ src/
         cgroups_snapshot.rs   # cgroups-snapshot public typed facade
         cgroups_lookup.rs     # cgroups-lookup public typed facade
         apps_lookup.rs        # apps-lookup public typed facade
+        collection_ownership.rs # collection-ownership public typed facade
         cgroups.rs            # legacy re-exports for historical imports
         raw.rs                # Internal raw helper wrapper/re-exports
         raw/                  # Shared raw infrastructure plus per-method helpers
@@ -103,6 +105,7 @@ src/
           cgroups_snapshot.rs # cgroups-snapshot raw call/dispatch
           cgroups_lookup.rs   # cgroups-lookup raw call/dispatch
           apps_lookup.rs      # apps-lookup raw call/dispatch
+          collection_ownership.rs # collection-ownership raw call/dispatch
           cgroups_cache.rs    # cgroups-snapshot Level 3 cache
 
   go/pkg/netipc/              # Go library (Go package)
@@ -114,6 +117,7 @@ src/
       lookup_common.go        # Shared lookup helpers
       cgroups_lookup.go       # cgroups lookup codec
       apps_lookup.go          # apps lookup codec
+      collection_ownership.go # collection-ownership codec
     transport/
       posix/                  # L1: UDS, SHM
       windows/                # L1: Named Pipe, SHM
@@ -121,6 +125,7 @@ src/
       cgroups_snapshot/       # cgroups-snapshot public typed facade
       cgroups_lookup/         # cgroups-lookup public typed facade
       apps_lookup/            # apps-lookup public typed facade
+      collection_ownership/   # collection-ownership public typed facade
       cgroups/                # legacy aliases for historical imports
       raw/                    # Internal raw helper infrastructure
         client.go             # shared raw client retry/envelope flow
@@ -171,6 +176,7 @@ Examples:
 - `cgroups_snapshot` codec code lives in cgroups-snapshot-specific files.
 - `cgroups_lookup` codec code lives in cgroups-lookup-specific files.
 - `apps_lookup` codec code lives in apps-lookup-specific files.
+- `collection_ownership` codec code lives in collection-ownership-specific files.
 - shared lookup label/layout helpers live in lookup-common files.
 
 Codec modules must NOT contain:

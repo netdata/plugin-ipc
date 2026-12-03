@@ -24,6 +24,7 @@ Examples of service kinds:
 - `cgroups-snapshot`
 - `cgroups-lookup`
 - `apps-lookup`
+- `collection-ownership`
 - `ip-to-asn`
 - `pid-traffic`
 
@@ -100,6 +101,23 @@ The authoritative field layout, status rules, and cache semantics for
 these service contracts are defined in
 [`codec-cgroups-lookup.md`](codec-cgroups-lookup.md) and
 [`codec-apps-lookup.md`](codec-apps-lookup.md).
+
+### Collection Ownership Service Contract
+
+`collection-ownership` exposes the `COLLECTION_OWNERSHIP` method. A typed
+client sends its consumer identity and a list of units with a `RENEW` or
+`RELEASE` intent, and receives one ownership status per unit in request
+order. It is not a lookup: one public call is exactly one request and one
+response, without split, retry of a suffix, or stitching. A request larger
+than the client's configured request payload limit fails with an overflow
+error, and callers split their units across calls. Typed clients must
+verify the response item count and that every `RELEASE` item, and no
+`RENEW` item, is answered `RELEASED`. Typed servers receive a decoded
+request view and a builder that already holds one unset status per item;
+a response that leaves a status unset or answers an item against its
+intent is a handler failure. The wire contract and the lease semantics
+are defined in
+[`codec-collection-ownership.md`](codec-collection-ownership.md).
 
 ## Scope
 

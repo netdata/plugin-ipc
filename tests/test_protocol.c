@@ -3697,6 +3697,739 @@ static void test_lookup_finish_compaction_edge(void) {
 }
 
 /* ================================================================== */
+/*  COLLECTION_OWNERSHIP codec tests                                   */
+/* ================================================================== */
+
+static nipc_str_view_t own_sv(const char *s) {
+    nipc_str_view_t v = { s, (uint32_t)strlen(s) };
+    return v;
+}
+
+static nipc_str_view_t own_repeat(char *buf, char c, uint32_t len) {
+    memset(buf, c, len);
+    buf[len] = '\0';
+    nipc_str_view_t v = { buf, len };
+    return v;
+}
+
+/* item_count 0xFFFFFFFF: on 32-bit targets the size arithmetic overflows
+ * before the length check, so the rejection is BAD_ITEM_COUNT there. */
+#define OWN_HUGE_COUNT_ERR \
+    (sizeof(size_t) < 8 ? NIPC_ERR_BAD_ITEM_COUNT : NIPC_ERR_TRUNCATED)
+
+static void own_put16(uint8_t *p, uint16_t v) { memcpy(p, &v, sizeof(v)); }
+static void own_put32(uint8_t *p, uint32_t v) { memcpy(p, &v, sizeof(v)); }
+static void own_put64(uint8_t *p, uint64_t v) { memcpy(p, &v, sizeof(v)); }
+static uint32_t own_get32(const uint8_t *p) {
+    uint32_t v;
+    memcpy(&v, p, sizeof(v));
+    return v;
+}
+
+/* Two items: a collecting RENEW with a node id and a RELEASE. */
+static nipc_ownership_req_item_t own_items[2];
+
+static nipc_ownership_req_t own_test_request(void) {
+    memset(own_items, 0, sizeof(own_items));
+    own_items[0].intent = NIPC_OWNERSHIP_INTENT_RENEW;
+    own_items[0].flags = NIPC_OWNERSHIP_FLAG_COLLECTING;
+    for (uint8_t i = 0; i < NIPC_OWNERSHIP_NODE_ID_SIZE; i++)
+        own_items[0].node_id[i] = (uint8_t)(i + 1);
+    own_items[0].group = own_sv("dc1");
+    own_items[0].unit = own_sv("snmp:10.0.0.1");
+    own_items[0].module = own_sv("snmp");
+    own_items[0].job = own_sv("core-switch");
+    own_items[1].intent = NIPC_OWNERSHIP_INTENT_RELEASE;
+    own_items[1].unit = own_sv("k8s:cluster-a");
+    own_items[1].module = own_sv("k8s_state");
+    own_items[1].job = own_sv("local");
+
+    nipc_ownership_req_t req = {
+        .consumer_id = 0x1122334455667788ull,
+        .consumer_name = own_sv("go.d"),
+        .items = own_items,
+        .item_count = 2,
+    };
+    return req;
+}
+
+static size_t own_encode(const nipc_ownership_req_t *req, uint8_t *buf,
+                         size_t buf_len) {
+    size_t size = 0, n = 0;
+    nipc_error_t err = nipc_ownership_req_size(req, &size);
+    CHECK(err == NIPC_OK, "ownership request size");
+    err = nipc_ownership_req_encode(req, buf, buf_len, &n);
+    CHECK(err == NIPC_OK && n == size, "ownership request encode");
+    return err == NIPC_OK ? n : 0;
+}
+
+static int own_sv_eq(nipc_str_view_t a, nipc_str_view_t b) {
+    if (a.len != b.len)
+        return 0;
+    if (a.len == 0)
+        return 1;
+    return a.ptr && b.ptr && memcmp(a.ptr, b.ptr, a.len) == 0;
+}
+
+static int own_item_eq(const nipc_ownership_req_item_t *a,
+                       const nipc_ownership_req_item_t *b) {
+    return a->intent == b->intent && a->flags == b->flags &&
+           memcmp(a->node_id, b->node_id, sizeof(a->node_id)) == 0 &&
+           own_sv_eq(a->group, b->group) && own_sv_eq(a->unit, b->unit) &&
+           own_sv_eq(a->module, b->module) && own_sv_eq(a->job, b->job);
+}
+
+static void own_check_round_trip(const char *name,
+                                 const nipc_ownership_req_t *req) {
+    uint8_t buf[8192];
+    size_t n = own_encode(req, buf, sizeof(buf));
+    nipc_ownership_req_view_t view;
+    nipc_error_t err = nipc_ownership_req_decode(buf, n, &view);
+    CHECK(err == NIPC_OK, name);
+    if (err != NIPC_OK)
+        return;
+    CHECK(view.consumer_id == req->consumer_id &&
+          own_sv_eq(view.consumer_name, req->consumer_name) &&
+          view.consumer_name.ptr[view.consumer_name.len] == '\0' &&
+          view.item_count == req->item_count, name);
+    for (uint32_t i = 0; i < req->item_count; i++) {
+        nipc_ownership_req_item_t item;
+        CHECK(nipc_ownership_req_item(&view, i, &item) == NIPC_OK &&
+              own_item_eq(&item, &req->items[i]) &&
+              item.unit.ptr[item.unit.len] == '\0', name);
+    }
+    nipc_ownership_req_item_t past;
+    CHECK(nipc_ownership_req_item(&view, view.item_count, &past) ==
+          NIPC_ERR_OUT_OF_BOUNDS, name);
+}
+
+static void test_ownership_req_round_trip(void) {
+    nipc_ownership_req_t probe = {
+        .consumer_id = 1, .consumer_name = own_sv("x"),
+    };
+    own_check_round_trip("ownership probe round trip", &probe);
+
+    nipc_ownership_req_t req = own_test_request();
+    own_check_round_trip("ownership renew and release round trip", &req);
+
+    static char g[NIPC_OWNERSHIP_GROUP_MAX + 1], u[NIPC_OWNERSHIP_UNIT_MAX + 1],
+        m[NIPC_OWNERSHIP_MODULE_MAX + 1], j[NIPC_OWNERSHIP_JOB_MAX + 1],
+        c[NIPC_OWNERSHIP_CONSUMER_NAME_MAX + 1];
+    nipc_ownership_req_item_t max_items[2];
+    memset(max_items, 0, sizeof(max_items));
+    for (int i = 0; i < 2; i++) {
+        max_items[i].group = own_repeat(g, 'g', NIPC_OWNERSHIP_GROUP_MAX);
+        max_items[i].unit = own_repeat(u, 'u', NIPC_OWNERSHIP_UNIT_MAX);
+        max_items[i].module = own_repeat(m, 'm', NIPC_OWNERSHIP_MODULE_MAX);
+        max_items[i].job = own_repeat(j, 'j', NIPC_OWNERSHIP_JOB_MAX);
+    }
+    nipc_ownership_req_t max_req = {
+        .consumer_id = UINT64_MAX,
+        .consumer_name = own_repeat(c, 'n', NIPC_OWNERSHIP_CONSUMER_NAME_MAX),
+        .items = max_items,
+        .item_count = 2,
+    };
+    own_check_round_trip("ownership maximum lengths round trip", &max_req);
+
+    nipc_ownership_req_item_t min_items[3];
+    memset(min_items, 0, sizeof(min_items));
+    for (int i = 0; i < 3; i++) {
+        min_items[i].unit = own_sv("u");
+        min_items[i].module = own_sv("m");
+        min_items[i].job = own_sv("j");
+    }
+    nipc_ownership_req_t min_req = {
+        .consumer_id = 7, .consumer_name = own_sv("c"),
+        .items = min_items, .item_count = 3,
+    };
+    own_check_round_trip("ownership minimum lengths round trip", &min_req);
+}
+
+static void test_ownership_req_packing(void) {
+    uint8_t buf[1024];
+    nipc_ownership_req_t req = own_test_request();
+    size_t n = own_encode(&req, buf, sizeof(buf));
+    size_t packed = NIPC_OWNERSHIP_REQ_HDR_SIZE + 2 * NIPC_LOOKUP_DIR_ENTRY_SIZE;
+    uint32_t off0 = own_get32(buf + 32), len0 = own_get32(buf + 36);
+    uint32_t off1 = own_get32(buf + 40), len1 = own_get32(buf + 44);
+    uint32_t want0 = NIPC_OWNERSHIP_REQ_ITEM_HDR_SIZE + 3 + 13 + 4 + 11 + 4;
+    /* "go.d\0" is 5 bytes: the first item starts at the next boundary. */
+    CHECK(off0 == 8 && len0 == want0, "ownership item 0 placement");
+    CHECK(off1 == nipc_align8(off0 + len0), "ownership item 1 placement");
+    CHECK(n == packed + off1 + len1, "ownership payload ends at last item");
+    CHECK(buf[packed + 5] == 0 && buf[packed + 6] == 0 && buf[packed + 7] == 0,
+          "ownership padding is zero");
+}
+
+static void test_ownership_req_encode_rejects(void) {
+    static char long_buf[NIPC_OWNERSHIP_UNIT_MAX + 2];
+    struct {
+        const char *name;
+        int field;
+    } cases[] = {
+        { "zero consumer id", 0 },
+        { "empty consumer name", 1 },
+        { "consumer name too long", 2 },
+        { "consumer name with NUL", 3 },
+        { "group too long", 4 },
+        { "empty unit", 5 },
+        { "unit too long", 6 },
+        { "unit with NUL", 7 },
+        { "empty module", 8 },
+        { "module too long", 9 },
+        { "empty job", 10 },
+        { "job too long", 11 },
+        { "unknown intent", 12 },
+        { "unknown flag", 13 },
+        { "collecting on release", 14 },
+        { "missing items", 15 },
+        { "string without pointer", 16 },
+    };
+    uint8_t buf[4096];
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        nipc_ownership_req_t req = own_test_request();
+        switch (cases[i].field) {
+        case 0: req.consumer_id = 0; break;
+        case 1: req.consumer_name = own_sv(""); break;
+        case 2: req.consumer_name = own_repeat(long_buf, 'n', NIPC_OWNERSHIP_CONSUMER_NAME_MAX + 1); break;
+        case 3: req.consumer_name.len = 5; break; /* includes the NUL */
+        case 4: own_items[0].group = own_repeat(long_buf, 'g', NIPC_OWNERSHIP_GROUP_MAX + 1); break;
+        case 5: own_items[0].unit = own_sv(""); break;
+        case 6: own_items[0].unit = own_repeat(long_buf, 'u', NIPC_OWNERSHIP_UNIT_MAX + 1); break;
+        case 7: own_items[0].unit.len++; break;
+        case 8: own_items[1].module = own_sv(""); break;
+        case 9: own_items[1].module = own_repeat(long_buf, 'm', NIPC_OWNERSHIP_MODULE_MAX + 1); break;
+        case 10: own_items[1].job = own_sv(""); break;
+        case 11: own_items[1].job = own_repeat(long_buf, 'j', NIPC_OWNERSHIP_JOB_MAX + 1); break;
+        case 12: own_items[0].intent = 2; break;
+        case 13: own_items[0].flags = 0x0002; break;
+        case 14: own_items[1].flags = NIPC_OWNERSHIP_FLAG_COLLECTING; break;
+        case 15: req.items = NULL; break;
+        case 16: own_items[0].group.ptr = NULL; break;
+        }
+        size_t n = 0;
+        CHECK(nipc_ownership_req_encode(&req, buf, sizeof(buf), &n) ==
+              NIPC_ERR_BAD_LAYOUT, cases[i].name);
+    }
+
+    nipc_ownership_req_t req = own_test_request();
+    size_t size = 0;
+    CHECK(nipc_ownership_req_size(&req, &size) == NIPC_OK,
+          "ownership size for small buffer");
+    CHECK(nipc_ownership_req_encode(&req, buf, size - 1, NULL) ==
+          NIPC_ERR_OVERFLOW, "ownership encode buffer one byte too small");
+    CHECK(nipc_ownership_req_encode(&req, NULL, size, NULL) ==
+          NIPC_ERR_OVERFLOW, "ownership encode without buffer");
+    CHECK(nipc_ownership_req_size(NULL, &size) == NIPC_ERR_BAD_LAYOUT &&
+          nipc_ownership_req_size(&req, NULL) == NIPC_ERR_BAD_LAYOUT,
+          "ownership size null arguments");
+}
+
+/* Payload offset of request item index in an encoded request. */
+static size_t own_item_base(const uint8_t *buf, uint32_t item_count,
+                            uint32_t index) {
+    return NIPC_OWNERSHIP_REQ_HDR_SIZE +
+           (size_t)item_count * NIPC_LOOKUP_DIR_ENTRY_SIZE +
+           own_get32(buf + NIPC_OWNERSHIP_REQ_HDR_SIZE +
+                     (size_t)index * NIPC_LOOKUP_DIR_ENTRY_SIZE);
+}
+
+static void test_ownership_req_decode_rejects(void) {
+    enum { PACKED = NIPC_OWNERSHIP_REQ_HDR_SIZE + 16 };
+    struct {
+        const char *name;
+        int id;
+        nipc_error_t want;
+    } cases[] = {
+        { "layout version", 0, NIPC_ERR_BAD_LAYOUT },
+        { "header flags", 1, NIPC_ERR_BAD_LAYOUT },
+        { "zero consumer id", 2, NIPC_ERR_BAD_LAYOUT },
+        { "consumer name offset", 3, NIPC_ERR_BAD_LAYOUT },
+        { "empty consumer name", 4, NIPC_ERR_BAD_LAYOUT },
+        { "consumer name too long", 5, NIPC_ERR_BAD_LAYOUT },
+        { "consumer name no NUL", 6, NIPC_ERR_MISSING_NUL },
+        { "header reserved0", 7, NIPC_ERR_BAD_LAYOUT },
+        { "header reserved1", 8, NIPC_ERR_BAD_LAYOUT },
+        { "item count too large", 9, OWN_HUGE_COUNT_ERR },
+        { "misaligned item", 10, NIPC_ERR_BAD_ALIGNMENT },
+        { "item over the name", 11, NIPC_ERR_BAD_LAYOUT },
+        { "non-zero padding", 12, NIPC_ERR_BAD_LAYOUT },
+        { "gap before an item", 13, NIPC_ERR_BAD_LAYOUT },
+        { "items out of order", 14, NIPC_ERR_BAD_LAYOUT },
+        { "item shorter than header", 15, NIPC_ERR_BAD_LAYOUT },
+        { "trailing bytes", 16, NIPC_ERR_BAD_LAYOUT },
+        { "item layout version", 17, NIPC_ERR_BAD_LAYOUT },
+        { "unknown intent", 18, NIPC_ERR_BAD_LAYOUT },
+        { "unknown flag", 19, NIPC_ERR_BAD_LAYOUT },
+        { "collecting on release", 20, NIPC_ERR_BAD_LAYOUT },
+        { "item reserved", 21, NIPC_ERR_BAD_LAYOUT },
+        { "group offset", 22, NIPC_ERR_BAD_LAYOUT },
+        { "group too long", 23, NIPC_ERR_BAD_LAYOUT },
+        { "unit offset gap", 24, NIPC_ERR_BAD_LAYOUT },
+        { "empty unit", 25, NIPC_ERR_BAD_LAYOUT },
+        { "empty module", 26, NIPC_ERR_BAD_LAYOUT },
+        { "empty job", 27, NIPC_ERR_BAD_LAYOUT },
+        { "unit interior NUL", 28, NIPC_ERR_BAD_LAYOUT },
+        { "job missing NUL", 29, NIPC_ERR_MISSING_NUL },
+        { "item length beyond strings", 30, NIPC_ERR_BAD_LAYOUT },
+        { "unit past the item", 31, NIPC_ERR_OUT_OF_BOUNDS },
+        { "unit too long", 32, NIPC_ERR_BAD_LAYOUT },
+        { "module too long", 33, NIPC_ERR_BAD_LAYOUT },
+        { "job too long", 34, NIPC_ERR_BAD_LAYOUT },
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        uint8_t b[1024];
+        nipc_ownership_req_t req = own_test_request();
+        size_t n = own_encode(&req, b, sizeof(b));
+        size_t item0 = own_item_base(b, 2, 0);
+        size_t item1 = own_item_base(b, 2, 1);
+        uint32_t off0 = own_get32(b + 32), len0 = own_get32(b + 36);
+        uint32_t off1 = own_get32(b + 40), len1 = own_get32(b + 44);
+
+        switch (cases[i].id) {
+        case 0: own_put16(b + 0, 2); break;
+        case 1: own_put16(b + 2, 1); break;
+        case 2: own_put64(b + 8, 0); break;
+        case 3: own_put32(b + 16, 8); break;
+        case 4: own_put32(b + 20, 0); break;
+        case 5: own_put32(b + 20, NIPC_OWNERSHIP_CONSUMER_NAME_MAX + 1); break;
+        case 6: b[PACKED + 4] = 'x'; break;
+        case 7: own_put32(b + 24, 1); break;
+        case 8: own_put32(b + 28, 1); break;
+        case 9: own_put32(b + 4, 0xFFFFFFFFu); break;
+        case 10: own_put32(b + 32, 9); break;
+        case 11: own_put32(b + 32, 0); break;
+        case 12: b[PACKED + 6] = 1; break;
+        case 13: {
+            /* Move item 1 one alignment step later, keep the length
+             * consistent. */
+            size_t start = PACKED + off1;
+            memmove(b + start + 8, b + start, len1);
+            memset(b + start, 0, 8);
+            own_put32(b + 40, off1 + 8);
+            n += 8;
+            break;
+        }
+        case 14:
+            own_put32(b + 32, off1);
+            own_put32(b + 36, len1);
+            own_put32(b + 40, off0);
+            own_put32(b + 44, len0);
+            break;
+        case 15: own_put32(b + 36, NIPC_OWNERSHIP_REQ_ITEM_HDR_SIZE - 8); break;
+        case 16: memset(b + n, 0, 8); n += 8; break;
+        case 17: own_put16(b + item0, 0); break;
+        case 18: own_put16(b + item0 + 2, 2); break;
+        case 19: own_put16(b + item0 + 4, 0x8001); break;
+        case 20: own_put16(b + item1 + 4, NIPC_OWNERSHIP_FLAG_COLLECTING); break;
+        case 21: own_put16(b + item0 + 6, 1); break;
+        case 22: own_put32(b + item0 + 24, 64); break;
+        case 23: own_put32(b + item0 + 28, NIPC_OWNERSHIP_GROUP_MAX + 1); break;
+        case 24: own_put32(b + item0 + 32, own_get32(b + item0 + 32) + 1); break;
+        case 25: own_put32(b + item0 + 36, 0); break;
+        case 26: own_put32(b + item1 + 44, 0); break;
+        case 27: own_put32(b + item1 + 52, 0); break;
+        case 28: b[item0 + NIPC_OWNERSHIP_REQ_ITEM_HDR_SIZE + 3 + 1 + 2] = 0; break;
+        case 29: b[item0 + len0 - 1] = 'x'; break;
+        case 30: own_put32(b + 36, len0 + 1); break;
+        case 31: own_put32(b + item0 + 36, len0); break;
+        case 32: own_put32(b + item0 + 36, NIPC_OWNERSHIP_UNIT_MAX + 1); break;
+        case 33: own_put32(b + item1 + 44, NIPC_OWNERSHIP_MODULE_MAX + 1); break;
+        case 34: own_put32(b + item1 + 52, NIPC_OWNERSHIP_JOB_MAX + 1); break;
+        }
+        nipc_ownership_req_view_t view;
+        CHECK(nipc_ownership_req_decode(b, n, &view) == cases[i].want,
+              cases[i].name);
+    }
+
+    uint8_t b[64] = {0};
+    CHECK(nipc_ownership_req_decode(b, sizeof(b), NULL) == NIPC_ERR_BAD_LAYOUT,
+          "ownership request decode without view");
+    nipc_ownership_req_view_t view;
+    CHECK(nipc_ownership_req_decode(NULL, 64, &view) == NIPC_ERR_TRUNCATED,
+          "ownership request decode without buffer");
+}
+
+static void test_ownership_req_decode_rejects_every_truncation(void) {
+    uint8_t buf[1024];
+    nipc_ownership_req_t req = own_test_request();
+    size_t n = own_encode(&req, buf, sizeof(buf));
+    int accepted = 0;
+    for (size_t len = 0; len < n; len++) {
+        nipc_ownership_req_view_t view;
+        if (nipc_ownership_req_decode(buf, len, &view) == NIPC_OK)
+            accepted++;
+    }
+    CHECK(accepted == 0, "ownership request rejects every truncation");
+}
+
+static void test_ownership_req_item_guards(void) {
+    uint8_t buf[1024];
+    nipc_ownership_req_t req = own_test_request();
+    size_t n = own_encode(&req, buf, sizeof(buf));
+    nipc_ownership_req_view_t view;
+    CHECK(nipc_ownership_req_decode(buf, n, &view) == NIPC_OK,
+          "ownership decode for item guards");
+    nipc_ownership_req_item_t item;
+    CHECK(nipc_ownership_req_item(&view, 0, NULL) == NIPC_ERR_BAD_LAYOUT,
+          "ownership item without output");
+    CHECK(nipc_ownership_req_item(NULL, 0, &item) == NIPC_ERR_BAD_LAYOUT,
+          "ownership item without view");
+
+    nipc_ownership_req_view_t forged = view;
+    forged._payload_len = 40;
+    CHECK(nipc_ownership_req_item(&forged, 0, &item) == NIPC_ERR_TRUNCATED,
+          "ownership item of a view shorter than its directory");
+    forged = view;
+    forged._payload_len = n - 8;
+    CHECK(nipc_ownership_req_item(&forged, 1, &item) == NIPC_ERR_OUT_OF_BOUNDS,
+          "ownership item past a forged payload end");
+    forged = view;
+    forged.item_count = 0xFFFFFFFFu;
+    CHECK(nipc_ownership_req_item(&forged, 0, &item) == OWN_HUGE_COUNT_ERR,
+          "ownership item of a view with a forged count");
+}
+
+static void test_ownership_resp_round_trip(void) {
+    uint16_t statuses[] = {
+        NIPC_OWNERSHIP_STATUS_OWNED, NIPC_OWNERSHIP_STATUS_STANDBY,
+        NIPC_OWNERSHIP_STATUS_PENDING, NIPC_OWNERSHIP_STATUS_RELEASED,
+        NIPC_OWNERSHIP_STATUS_NO_GROUP, NIPC_OWNERSHIP_STATUS_INVALID_UNIT,
+    };
+    nipc_ownership_resp_t cases[] = {
+        { .provider_instance = 1, .lease_ms = 30000, .renew_ms = 5000 },
+        { .provider_instance = 0xfeedface, .lease_ms = 30000,
+          .renew_ms = 30000, .statuses = statuses, .item_count = 6 },
+    };
+    for (size_t c = 0; c < 2; c++) {
+        uint8_t buf[128];
+        size_t size = 0, n = 0;
+        CHECK(nipc_ownership_resp_size(cases[c].item_count, &size) == NIPC_OK &&
+              size == 32 + 8u * cases[c].item_count, "ownership response size");
+        CHECK(nipc_ownership_resp_encode(&cases[c], buf, sizeof(buf), &n) ==
+              NIPC_OK && n == size, "ownership response encode");
+        nipc_ownership_resp_view_t view;
+        CHECK(nipc_ownership_resp_decode(buf, n, &view) == NIPC_OK &&
+              view.provider_instance == cases[c].provider_instance &&
+              view.lease_ms == cases[c].lease_ms &&
+              view.renew_ms == cases[c].renew_ms &&
+              view.item_count == cases[c].item_count,
+              "ownership response decode");
+        for (uint32_t i = 0; i < view.item_count; i++) {
+            uint16_t status = 0xFFFF;
+            CHECK(nipc_ownership_resp_status(&view, i, &status) == NIPC_OK &&
+                  status == cases[c].statuses[i], "ownership response status");
+        }
+        uint16_t status;
+        CHECK(nipc_ownership_resp_status(&view, view.item_count, &status) ==
+              NIPC_ERR_OUT_OF_BOUNDS, "ownership status past the end");
+        CHECK(nipc_ownership_resp_status(&view, 0, NULL) == NIPC_ERR_BAD_LAYOUT,
+              "ownership status without output");
+        nipc_ownership_resp_view_t forged = view;
+        forged.item_count = view.item_count + 1;
+        CHECK(nipc_ownership_resp_status(&forged, view.item_count, &status) ==
+              NIPC_ERR_OUT_OF_BOUNDS, "ownership status past a forged end");
+    }
+    size_t size;
+    CHECK(nipc_ownership_resp_size(0xFFFFFFFFu, &size) == NIPC_ERR_OVERFLOW,
+          "ownership response size past the u32 range");
+    CHECK(nipc_ownership_resp_size(1, NULL) == NIPC_ERR_BAD_LAYOUT,
+          "ownership response size without output");
+}
+
+static void test_ownership_resp_encode_rejects(void) {
+    uint16_t owned = NIPC_OWNERSHIP_STATUS_OWNED, unknown = 6;
+    struct {
+        const char *name;
+        nipc_ownership_resp_t resp;
+        size_t buf_len;
+        nipc_error_t want;
+    } cases[] = {
+        { "zero provider instance", { 0, 2, 1, NULL, 0 }, 64, NIPC_ERR_BAD_LAYOUT },
+        { "zero lease", { 1, 0, 1, NULL, 0 }, 64, NIPC_ERR_BAD_LAYOUT },
+        { "zero renew", { 1, 1, 0, NULL, 0 }, 64, NIPC_ERR_BAD_LAYOUT },
+        { "renew after lease", { 1, 1, 2, NULL, 0 }, 64, NIPC_ERR_BAD_LAYOUT },
+        { "unknown status", { 1, 2, 1, &unknown, 1 }, 64, NIPC_ERR_BAD_LAYOUT },
+        { "missing statuses", { 1, 2, 1, NULL, 1 }, 64, NIPC_ERR_BAD_LAYOUT },
+        { "buffer too small", { 1, 2, 1, &owned, 1 }, 39, NIPC_ERR_OVERFLOW },
+    };
+    uint8_t buf[64];
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+        CHECK(nipc_ownership_resp_encode(&cases[i].resp, buf, cases[i].buf_len,
+                                         NULL) == cases[i].want,
+              cases[i].name);
+    CHECK(nipc_ownership_resp_encode(NULL, buf, sizeof(buf), NULL) ==
+          NIPC_ERR_BAD_LAYOUT, "ownership response encode without input");
+}
+
+static size_t own_encode_test_response(uint8_t *buf, size_t buf_len) {
+    uint16_t statuses[] = { NIPC_OWNERSHIP_STATUS_OWNED,
+                            NIPC_OWNERSHIP_STATUS_RELEASED };
+    nipc_ownership_resp_t resp = { 9, 30000, 5000, statuses, 2 };
+    size_t n = 0;
+    CHECK(nipc_ownership_resp_encode(&resp, buf, buf_len, &n) == NIPC_OK,
+          "ownership test response encode");
+    return n;
+}
+
+static void test_ownership_resp_decode_rejects(void) {
+    struct {
+        const char *name;
+        int id;
+        nipc_error_t want;
+    } cases[] = {
+        { "truncated header", 0, NIPC_ERR_TRUNCATED },
+        { "truncated item", 1, NIPC_ERR_TRUNCATED },
+        { "trailing bytes", 2, NIPC_ERR_BAD_LAYOUT },
+        { "layout version", 3, NIPC_ERR_BAD_LAYOUT },
+        { "header flags", 4, NIPC_ERR_BAD_LAYOUT },
+        { "item count too large", 5, OWN_HUGE_COUNT_ERR },
+        { "zero provider instance", 6, NIPC_ERR_BAD_LAYOUT },
+        { "zero lease", 7, NIPC_ERR_BAD_LAYOUT },
+        { "zero renew", 8, NIPC_ERR_BAD_LAYOUT },
+        { "renew after lease", 9, NIPC_ERR_BAD_LAYOUT },
+        { "header reserved0", 10, NIPC_ERR_BAD_LAYOUT },
+        { "header reserved1", 11, NIPC_ERR_BAD_LAYOUT },
+        { "unknown status", 12, NIPC_ERR_BAD_LAYOUT },
+        { "unset status", 13, NIPC_ERR_BAD_LAYOUT },
+        { "item reserved0", 14, NIPC_ERR_BAD_LAYOUT },
+        { "item reserved1", 15, NIPC_ERR_BAD_LAYOUT },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        uint8_t b[64] = {0};
+        size_t n = own_encode_test_response(b, sizeof(b));
+        switch (cases[i].id) {
+        case 0: n = NIPC_OWNERSHIP_RESP_HDR_SIZE - 1; break;
+        case 1: n--; break;
+        case 2: n++; break;
+        case 3: own_put16(b + 0, 0); break;
+        case 4: own_put16(b + 2, 1); break;
+        case 5: own_put32(b + 4, 0xFFFFFFFFu); break;
+        case 6: own_put64(b + 8, 0); break;
+        case 7: own_put32(b + 16, 0); break;
+        case 8: own_put32(b + 20, 0); break;
+        case 9: own_put32(b + 20, 30001); break;
+        case 10: own_put32(b + 24, 1); break;
+        case 11: own_put32(b + 28, 1); break;
+        case 12: own_put16(b + 32, 6); break;
+        case 13: own_put16(b + 32, 0xFFFF); break;
+        case 14: own_put16(b + 42, 1); break;
+        case 15: own_put32(b + 44, 1); break;
+        }
+        nipc_ownership_resp_view_t view;
+        CHECK(nipc_ownership_resp_decode(b, n, &view) == cases[i].want,
+              cases[i].name);
+    }
+    uint8_t b[64];
+    size_t n = own_encode_test_response(b, sizeof(b));
+    int accepted = 0;
+    for (size_t len = 0; len < n; len++) {
+        nipc_ownership_resp_view_t view;
+        if (nipc_ownership_resp_decode(b, len, &view) == NIPC_OK)
+            accepted++;
+    }
+    CHECK(accepted == 0, "ownership response rejects every truncation");
+    CHECK(nipc_ownership_resp_decode(b, n, NULL) == NIPC_ERR_BAD_LAYOUT,
+          "ownership response decode without view");
+}
+
+static void test_ownership_builder(void) {
+    struct {
+        const char *name;
+        int id;
+        nipc_error_t want;
+    } cases[] = {
+        { "complete", 0, NIPC_OK },
+        { "unset status", 1, NIPC_ERR_BAD_LAYOUT },
+        { "unknown status", 2, NIPC_ERR_BAD_LAYOUT },
+        { "unset sentinel as status", 3, NIPC_ERR_BAD_LAYOUT },
+        { "index out of range", 4, NIPC_ERR_BAD_LAYOUT },
+        { "header not set", 5, NIPC_ERR_BAD_LAYOUT },
+        { "renew after lease", 6, NIPC_ERR_BAD_LAYOUT },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        uint8_t buf[64];
+        nipc_ownership_builder_t b;
+        CHECK(nipc_ownership_builder_init(&b, buf, sizeof(buf), 2) == NIPC_OK,
+              "ownership builder init");
+        if (cases[i].id != 5)
+            nipc_ownership_builder_set_header(&b, 1, 30000,
+                                              cases[i].id == 6 ? 30001 : 5000);
+        nipc_ownership_builder_set_status(&b, 0, NIPC_OWNERSHIP_STATUS_OWNED);
+        switch (cases[i].id) {
+        case 1: break;
+        case 2: nipc_ownership_builder_set_status(&b, 1, 0xFFFE); break;
+        case 3: nipc_ownership_builder_set_status(&b, 1, 0xFFFF); break;
+        case 4:
+            nipc_ownership_builder_set_status(&b, 1, NIPC_OWNERSHIP_STATUS_OWNED);
+            nipc_ownership_builder_set_status(&b, 2, NIPC_OWNERSHIP_STATUS_OWNED);
+            break;
+        default:
+            nipc_ownership_builder_set_status(&b, 1,
+                                              NIPC_OWNERSHIP_STATUS_STANDBY);
+            break;
+        }
+        size_t n = 0;
+        nipc_error_t err = nipc_ownership_builder_finish(&b, &n);
+        CHECK(err == cases[i].want, cases[i].name);
+        if (err != NIPC_OK)
+            continue;
+        nipc_ownership_resp_view_t view;
+        CHECK(nipc_ownership_resp_decode(buf, n, &view) == NIPC_OK &&
+              view.item_count == 2 && view.provider_instance == 1 &&
+              view.lease_ms == 30000 && view.renew_ms == 5000,
+              "ownership built response decodes");
+    }
+
+    uint8_t buf[64];
+    nipc_ownership_builder_t b;
+    CHECK(nipc_ownership_builder_init(&b, buf, 39, 1) == NIPC_ERR_OVERFLOW &&
+          b.error == NIPC_ERR_OVERFLOW, "ownership builder buffer too small");
+    CHECK(nipc_ownership_builder_set_status(&b, 0, 0) == NIPC_ERR_BAD_LAYOUT,
+          "ownership builder status without buffer");
+    CHECK(nipc_ownership_builder_finish(&b, NULL) == NIPC_ERR_OVERFLOW,
+          "ownership builder finish keeps the init error");
+    CHECK(nipc_ownership_builder_init(&b, NULL, 64, 0) == NIPC_ERR_OVERFLOW,
+          "ownership builder without buffer");
+    CHECK(nipc_ownership_builder_init(&b, buf, 64, 0xFFFFFFFFu) ==
+          NIPC_ERR_OVERFLOW, "ownership builder count past the u32 range");
+    CHECK(nipc_ownership_builder_init(NULL, buf, 64, 0) == NIPC_ERR_BAD_LAYOUT &&
+          nipc_ownership_builder_set_status(NULL, 0, 0) == NIPC_ERR_BAD_LAYOUT &&
+          nipc_ownership_builder_finish(NULL, NULL) == NIPC_ERR_BAD_LAYOUT,
+          "ownership builder null arguments");
+    nipc_ownership_builder_set_header(NULL, 1, 1, 1);
+
+    nipc_ownership_builder_t zero;
+    memset(&zero, 0, sizeof(zero));
+    nipc_ownership_builder_set_header(&zero, 1, 2, 1);
+    CHECK(nipc_ownership_builder_finish(&zero, NULL) == NIPC_ERR_BAD_LAYOUT,
+          "ownership builder finish without buffer");
+
+    CHECK(nipc_ownership_builder_init(&b, buf, sizeof(buf), 0) == NIPC_OK,
+          "ownership empty builder init");
+    nipc_ownership_builder_set_header(&b, 3, 10, 10);
+    size_t n = 0;
+    CHECK(nipc_ownership_builder_finish(&b, &n) == NIPC_OK &&
+          n == NIPC_OWNERSHIP_RESP_HDR_SIZE, "ownership empty builder finish");
+}
+
+static uint16_t own_dispatch_renew_status;
+
+static bool own_answer_all(void *user, const nipc_ownership_req_view_t *req,
+                           nipc_ownership_builder_t *b) {
+    (void)user;
+    nipc_ownership_builder_set_header(b, 42, 30000, 5000);
+    for (uint32_t i = 0; i < req->item_count; i++) {
+        nipc_ownership_req_item_t item;
+        if (nipc_ownership_req_item(req, i, &item) != NIPC_OK)
+            return false;
+        uint16_t status = item.intent == NIPC_OWNERSHIP_INTENT_RELEASE
+                              ? NIPC_OWNERSHIP_STATUS_RELEASED
+                              : own_dispatch_renew_status;
+        if (nipc_ownership_builder_set_status(b, i, status) != NIPC_OK)
+            return false;
+    }
+    return true;
+}
+
+static bool own_answer_owned(void *user, const nipc_ownership_req_view_t *req,
+                             nipc_ownership_builder_t *b) {
+    (void)user;
+    (void)req;
+    nipc_ownership_builder_set_header(b, 42, 30000, 5000);
+    nipc_ownership_builder_set_status(b, 0, NIPC_OWNERSHIP_STATUS_OWNED);
+    nipc_ownership_builder_set_status(b, 1, NIPC_OWNERSHIP_STATUS_OWNED);
+    return true;
+}
+
+static bool own_answer_partial(void *user, const nipc_ownership_req_view_t *req,
+                               nipc_ownership_builder_t *b) {
+    (void)user;
+    (void)req;
+    nipc_ownership_builder_set_header(b, 42, 30000, 5000);
+    nipc_ownership_builder_set_status(b, 1, NIPC_OWNERSHIP_STATUS_RELEASED);
+    return true;
+}
+
+static bool own_answer_fail(void *user, const nipc_ownership_req_view_t *req,
+                            nipc_ownership_builder_t *b) {
+    (void)user;
+    (void)req;
+    (void)b;
+    return false;
+}
+
+static void test_dispatch_collection_ownership(void) {
+    uint8_t req_buf[1024];
+    nipc_ownership_req_t req = own_test_request();
+    size_t req_len = own_encode(&req, req_buf, sizeof(req_buf));
+    uint8_t resp[1024];
+    size_t resp_len = 0;
+
+    own_dispatch_renew_status = NIPC_OWNERSHIP_STATUS_OWNED;
+    CHECK(nipc_dispatch_collection_ownership(req_buf, req_len, resp,
+                                             sizeof(resp), &resp_len,
+                                             own_answer_all, NULL) == NIPC_OK,
+          "ownership dispatch valid answer");
+    nipc_ownership_resp_view_t view;
+    uint16_t s0 = 0xFFFF, s1 = 0xFFFF;
+    CHECK(nipc_ownership_resp_decode(resp, resp_len, &view) == NIPC_OK &&
+          nipc_ownership_resp_status(&view, 0, &s0) == NIPC_OK &&
+          nipc_ownership_resp_status(&view, 1, &s1) == NIPC_OK &&
+          s0 == NIPC_OWNERSHIP_STATUS_OWNED &&
+          s1 == NIPC_OWNERSHIP_STATUS_RELEASED && view.provider_instance == 42,
+          "ownership dispatch response contents");
+
+    own_dispatch_renew_status = NIPC_OWNERSHIP_STATUS_RELEASED;
+    CHECK(nipc_dispatch_collection_ownership(req_buf, req_len, resp,
+                                             sizeof(resp), &resp_len,
+                                             own_answer_all, NULL) ==
+          NIPC_ERR_HANDLER_FAILED, "ownership dispatch renew answered released");
+    CHECK(nipc_dispatch_collection_ownership(req_buf, req_len, resp,
+                                             sizeof(resp), &resp_len,
+                                             own_answer_owned, NULL) ==
+          NIPC_ERR_HANDLER_FAILED, "ownership dispatch release answered owned");
+    CHECK(nipc_dispatch_collection_ownership(req_buf, req_len, resp,
+                                             sizeof(resp), &resp_len,
+                                             own_answer_partial, NULL) ==
+          NIPC_ERR_HANDLER_FAILED, "ownership dispatch status left unset");
+    CHECK(nipc_dispatch_collection_ownership(req_buf, req_len, resp,
+                                             sizeof(resp), &resp_len,
+                                             own_answer_fail, NULL) ==
+          NIPC_ERR_HANDLER_FAILED, "ownership dispatch handler failure");
+    CHECK(nipc_dispatch_collection_ownership(req_buf, req_len, resp,
+                                             sizeof(resp), &resp_len, NULL,
+                                             NULL) == NIPC_ERR_HANDLER_FAILED,
+          "ownership dispatch without handler");
+
+    own_dispatch_renew_status = NIPC_OWNERSHIP_STATUS_OWNED;
+    uint8_t short_req[2] = { 1, 0 };
+    CHECK(nipc_dispatch_collection_ownership(short_req, sizeof(short_req), resp,
+                                             sizeof(resp), &resp_len,
+                                             own_answer_all, NULL) ==
+          NIPC_ERR_TRUNCATED, "ownership dispatch malformed request");
+    CHECK(nipc_dispatch_collection_ownership(
+              req_buf, req_len, resp,
+              NIPC_OWNERSHIP_RESP_HDR_SIZE + NIPC_OWNERSHIP_RESP_ITEM_SIZE,
+              &resp_len, own_answer_all, NULL) == NIPC_ERR_OVERFLOW,
+          "ownership dispatch response buffer too small");
+}
+
+static void test_ownership_status_matches_intent(void) {
+    int ok = 1;
+    for (uint16_t s = 0; s <= NIPC_OWNERSHIP_STATUS_INVALID_UNIT; s++) {
+        if (nipc_ownership_status_matches_intent(NIPC_OWNERSHIP_INTENT_RELEASE, s) !=
+            (s == NIPC_OWNERSHIP_STATUS_RELEASED))
+            ok = 0;
+        if (nipc_ownership_status_matches_intent(NIPC_OWNERSHIP_INTENT_RENEW, s) !=
+            (s != NIPC_OWNERSHIP_STATUS_RELEASED))
+            ok = 0;
+    }
+    CHECK(ok, "ownership status matches intent");
+}
+
+/* ================================================================== */
 /*  Main                                                              */
 /* ================================================================== */
 
@@ -3850,6 +4583,20 @@ int main(void) {
     test_lookup_builder_semantic_error_paths();
     test_lookup_payload_exceeded_suffix_paths();
     test_lookup_finish_compaction_edge();
+
+    /* Collection ownership codec tests */
+    test_ownership_req_round_trip();
+    test_ownership_req_packing();
+    test_ownership_req_encode_rejects();
+    test_ownership_req_decode_rejects();
+    test_ownership_req_decode_rejects_every_truncation();
+    test_ownership_req_item_guards();
+    test_ownership_resp_round_trip();
+    test_ownership_resp_encode_rejects();
+    test_ownership_resp_decode_rejects();
+    test_ownership_builder();
+    test_dispatch_collection_ownership();
+    test_ownership_status_matches_intent();
 
     /* Coverage gap tests: protocol error paths */
     test_header_decode_kind_exactly_out_of_range();

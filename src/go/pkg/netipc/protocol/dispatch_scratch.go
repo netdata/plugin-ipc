@@ -34,3 +34,16 @@ func (s *appsLookupScratch) release() {
 	s.builder = AppsLookupBuilder{}
 	appsLookupScratchPool.Put(s)
 }
+
+type ownershipScratch struct {
+	view    OwnershipRequestView
+	builder OwnershipBuilder
+}
+
+var ownershipScratchPool = sync.Pool{New: func() any { return new(ownershipScratch) }}
+
+func (s *ownershipScratch) release() {
+	s.view = OwnershipRequestView{}
+	s.builder = OwnershipBuilder{}
+	ownershipScratchPool.Put(s)
+}
