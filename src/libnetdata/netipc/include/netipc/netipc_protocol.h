@@ -62,6 +62,7 @@ extern "C" {
 #define NIPC_METHOD_STRING_REVERSE 3u
 #define NIPC_METHOD_CGROUPS_LOOKUP 4u
 #define NIPC_METHOD_APPS_LOOKUP 5u
+#define NIPC_METHOD_COLLECTION_OWNERSHIP 6u
 
 /* Profile bits */
 #define NIPC_PROFILE_BASELINE 0x01u
@@ -671,6 +672,155 @@ nipc_error_t nipc_apps_lookup_builder_add(
 size_t nipc_apps_lookup_builder_finish(nipc_apps_lookup_builder_t *b);
 
 /* ------------------------------------------------------------------ */
+/*  COLLECTION_OWNERSHIP codec                                        */
+/* ------------------------------------------------------------------ */
+
+/*
+ * Wire layout and validation rules: docs/codec-collection-ownership.md.
+ * The request carries the consumer identity and one item per unit; the
+ * response carries one status per request item, in request order.
+ */
+#define NIPC_OWNERSHIP_REQ_HDR_SIZE 32u
+#define NIPC_OWNERSHIP_REQ_ITEM_HDR_SIZE 56u
+#define NIPC_OWNERSHIP_RESP_HDR_SIZE 32u
+#define NIPC_OWNERSHIP_RESP_ITEM_SIZE 8u
+#define NIPC_OWNERSHIP_NODE_ID_SIZE 16u
+
+/* String length limits in bytes, excluding the trailing NUL. */
+#define NIPC_OWNERSHIP_CONSUMER_NAME_MAX 64u
+#define NIPC_OWNERSHIP_GROUP_MAX 64u
+#define NIPC_OWNERSHIP_UNIT_MAX 255u
+#define NIPC_OWNERSHIP_MODULE_MAX 64u
+#define NIPC_OWNERSHIP_JOB_MAX 255u
+
+/* Request item flags: COLLECTING is the only defined bit, RENEW only. */
+#define NIPC_OWNERSHIP_FLAG_COLLECTING 0x0001u
+
+typedef enum {
+  NIPC_OWNERSHIP_INTENT_RENEW = 0,
+  NIPC_OWNERSHIP_INTENT_RELEASE = 1,
+} nipc_ownership_intent_t;
+
+typedef enum {
+  NIPC_OWNERSHIP_STATUS_OWNED = 0,
+  NIPC_OWNERSHIP_STATUS_STANDBY = 1,
+  NIPC_OWNERSHIP_STATUS_PENDING = 2,
+  NIPC_OWNERSHIP_STATUS_RELEASED = 3,
+  NIPC_OWNERSHIP_STATUS_NO_GROUP = 4,
+  NIPC_OWNERSHIP_STATUS_INVALID_UNIT = 5,
+} nipc_ownership_status_t;
+
+/*
+ * One request item. Encode input and decoded item share this type; a
+ * decoded item's strings borrow the request buffer.
+ */
+typedef struct {
+  uint16_t intent; /* nipc_ownership_intent_t */
+  uint16_t flags;  /* NIPC_OWNERSHIP_FLAG_* */
+  uint8_t node_id[NIPC_OWNERSHIP_NODE_ID_SIZE];
+  nipc_str_view_t group;
+  nipc_str_view_t unit;
+  nipc_str_view_t module;
+  nipc_str_view_t job;
+} nipc_ownership_req_item_t;
+
+/* Request encode input. The strings need no NUL terminator. */
+typedef struct {
+  uint64_t consumer_id;
+  nipc_str_view_t consumer_name;
+  const nipc_ownership_req_item_t *items;
+  uint32_t item_count;
+} nipc_ownership_req_t;
+
+/* Decoded, validated request. Borrows the request buffer. */
+typedef struct {
+  uint64_t consumer_id;
+  nipc_str_view_t consumer_name;
+  uint32_t item_count;
+  const uint8_t *_payload;
+  size_t _payload_len;
+} nipc_ownership_req_view_t;
+
+/* Response encode input: one status per request item. */
+typedef struct {
+  uint64_t provider_instance;
+  uint32_t lease_ms;
+  uint32_t renew_ms;
+  const uint16_t *statuses;
+  uint32_t item_count;
+} nipc_ownership_resp_t;
+
+/* Decoded, validated response. Borrows the response buffer. */
+typedef struct {
+  uint64_t provider_instance;
+  uint32_t lease_ms;
+  uint32_t renew_ms;
+  uint32_t item_count;
+  const uint8_t *_payload;
+  size_t _payload_len;
+} nipc_ownership_resp_view_t;
+
+/*
+ * Response builder with a fixed number of items in a caller-owned buffer.
+ * Every status starts unset; the handler sets the header values and one
+ * status per item.
+ */
+typedef struct {
+  uint8_t *buf;
+  size_t buf_len; /* encoded response length */
+  uint32_t item_count;
+  uint64_t provider_instance;
+  uint32_t lease_ms;
+  uint32_t renew_ms;
+  nipc_error_t error; /* sticky builder failure */
+} nipc_ownership_builder_t;
+
+/* Validate req and return its encoded length. */
+nipc_error_t nipc_ownership_req_size(const nipc_ownership_req_t *req,
+                                     size_t *size_out);
+/* Encode req into buf. NIPC_ERR_OVERFLOW if buf is too small. */
+nipc_error_t nipc_ownership_req_encode(const nipc_ownership_req_t *req,
+                                       void *buf, size_t buf_len,
+                                       size_t *encoded_len_out);
+/* Decode and fully validate a request. */
+nipc_error_t nipc_ownership_req_decode(const void *buf, size_t buf_len,
+                                       nipc_ownership_req_view_t *out);
+nipc_error_t nipc_ownership_req_item(const nipc_ownership_req_view_t *view,
+                                     uint32_t index,
+                                     nipc_ownership_req_item_t *out);
+
+/* Encoded length of a response with item_count items. */
+nipc_error_t nipc_ownership_resp_size(uint32_t item_count, size_t *size_out);
+nipc_error_t nipc_ownership_resp_encode(const nipc_ownership_resp_t *resp,
+                                        void *buf, size_t buf_len,
+                                        size_t *encoded_len_out);
+/* Decode and fully validate a response. */
+nipc_error_t nipc_ownership_resp_decode(const void *buf, size_t buf_len,
+                                        nipc_ownership_resp_view_t *out);
+nipc_error_t nipc_ownership_resp_status(const nipc_ownership_resp_view_t *view,
+                                        uint32_t index, uint16_t *status_out);
+
+/* True if status answers an item with intent: RELEASED for RELEASE, any
+ * other status for RENEW. */
+bool nipc_ownership_status_matches_intent(uint16_t intent, uint16_t status);
+
+/* Prepare b for item_count items. NIPC_ERR_OVERFLOW if buf cannot hold
+ * them; size buf with nipc_ownership_resp_size(). */
+nipc_error_t nipc_ownership_builder_init(nipc_ownership_builder_t *b,
+                                         void *buf, size_t buf_len,
+                                         uint32_t item_count);
+void nipc_ownership_builder_set_header(nipc_ownership_builder_t *b,
+                                       uint64_t provider_instance,
+                                       uint32_t lease_ms, uint32_t renew_ms);
+nipc_error_t nipc_ownership_builder_set_status(nipc_ownership_builder_t *b,
+                                               uint32_t index,
+                                               uint16_t status);
+/* Validate the response and write its header. Fails if a status is unset,
+ * the header values are invalid, or an earlier call failed. */
+nipc_error_t nipc_ownership_builder_finish(nipc_ownership_builder_t *b,
+                                           size_t *encoded_len_out);
+
+/* ------------------------------------------------------------------ */
 /*  INCREMENT codec (8 bytes)                                         */
 /* ------------------------------------------------------------------ */
 
@@ -779,6 +929,20 @@ nipc_error_t nipc_dispatch_apps_lookup(const uint8_t *req, size_t req_len,
                                        size_t *resp_len,
                                        nipc_apps_lookup_handler_fn handler,
                                        void *user);
+
+/*
+ * COLLECTION_OWNERSHIP: handler receives the decoded request and a builder
+ * that already holds one unset status per item. A malformed request returns
+ * its decode error. A handler that returns false, leaves a status unset, or
+ * answers an item against its intent returns NIPC_ERR_HANDLER_FAILED.
+ */
+typedef bool (*nipc_collection_ownership_handler_fn)(
+    void *user, const nipc_ownership_req_view_t *request,
+    nipc_ownership_builder_t *builder);
+
+nipc_error_t nipc_dispatch_collection_ownership(
+    const uint8_t *req, size_t req_len, uint8_t *resp, size_t resp_size,
+    size_t *resp_len, nipc_collection_ownership_handler_fn handler, void *user);
 
 /* ------------------------------------------------------------------ */
 /*  Utility: 8-byte alignment                                         */

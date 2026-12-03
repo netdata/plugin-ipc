@@ -77,6 +77,7 @@ Used in the `code` field when `kind = REQUEST` or `kind = RESPONSE`:
 | 3 | STRING_REVERSE | Test method (variable-length string ping-pong) |
 | 4 | CGROUPS_LOOKUP | Ordered cgroup path metadata lookup |
 | 5 | APPS_LOOKUP | Ordered PID/app/cgroup metadata lookup |
+| 6 | COLLECTION_OWNERSHIP | Per-unit collection ownership leases |
 
 New methods are assigned sequential codes. The method code space is
 shared across all services — each method has a globally unique code.

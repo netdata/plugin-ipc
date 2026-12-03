@@ -5,6 +5,7 @@
 package protocol
 
 import (
+	"bytes"
 	"testing"
 )
 
@@ -418,6 +419,88 @@ func FuzzBatchItemGet(f *testing.F) {
 		_ = len(item)
 		if len(item) > 0 {
 			_ = item[0]
+		}
+	})
+}
+
+func FuzzDecodeOwnershipRequest(f *testing.F) {
+	var seed [512]byte
+	n, err := EncodeOwnershipRequest(&OwnershipRequest{
+		ConsumerID:   1,
+		ConsumerName: []byte("go.d"),
+		Items: []OwnershipRequestItem{
+			{Intent: OwnershipIntentRenew, Flags: OwnershipFlagCollecting, Group: []byte("g"), Unit: []byte("snmp:a"), Module: []byte("snmp"), Job: []byte("j")},
+			{Intent: OwnershipIntentRelease, Unit: []byte("snmp:b"), Module: []byte("snmp"), Job: []byte("k")},
+		},
+	}, seed[:])
+	if err == nil {
+		f.Add(seed[:n])
+	}
+	f.Add([]byte{})
+	f.Add(make([]byte, OwnershipReqHdrSize-1))
+	f.Add(make([]byte, OwnershipReqHdrSize))
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		view, err := DecodeOwnershipRequest(data)
+		if err != nil {
+			return
+		}
+		// Packing is canonical: a request that decodes re-encodes to the
+		// same bytes.
+		req := OwnershipRequest{ConsumerID: view.ConsumerID, ConsumerName: view.ConsumerName.Bytes()}
+		for i := uint32(0); i < view.ItemCount; i++ {
+			item, ierr := view.Item(i)
+			if ierr != nil {
+				t.Fatalf("item %d of a decoded request: %v", i, ierr)
+			}
+			req.Items = append(req.Items, OwnershipRequestItem{
+				Intent: item.Intent, Flags: item.Flags, NodeID: item.NodeID,
+				Group: item.Group.Bytes(), Unit: item.Unit.Bytes(), Module: item.Module.Bytes(), Job: item.Job.Bytes(),
+			})
+		}
+		out := make([]byte, len(data))
+		n, err := EncodeOwnershipRequest(&req, out)
+		if err != nil || !bytes.Equal(out[:n], data) {
+			t.Fatalf("re-encode differs: err=%v", err)
+		}
+	})
+}
+
+func FuzzDecodeOwnershipResponse(f *testing.F) {
+	var seed [64]byte
+	n, err := EncodeOwnershipResponse(&OwnershipResponse{
+		ProviderInstance: 1, LeaseMs: 30000, RenewMs: 5000,
+		Statuses: []uint16{OwnershipStatusOwned, OwnershipStatusReleased},
+	}, seed[:])
+	if err == nil {
+		f.Add(seed[:n])
+	}
+	f.Add([]byte{})
+	f.Add(make([]byte, OwnershipRespHdrSize-1))
+	f.Add(make([]byte, OwnershipRespHdrSize))
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		view, err := DecodeOwnershipResponse(data)
+		if err != nil {
+			return
+		}
+		statuses := make([]uint16, view.ItemCount)
+		for i := range statuses {
+			status, serr := view.Status(uint32(i)) // #nosec G115 -- bounded by ItemCount.
+			if serr != nil {
+				t.Fatalf("status %d of a decoded response: %v", i, serr)
+			}
+			statuses[i] = status
+		}
+		_, _ = view.Status(view.ItemCount)
+		// The layout is canonical: a response that decodes re-encodes to the
+		// same bytes.
+		out := make([]byte, len(data))
+		n, err := EncodeOwnershipResponse(&OwnershipResponse{
+			ProviderInstance: view.ProviderInstance, LeaseMs: view.LeaseMs, RenewMs: view.RenewMs, Statuses: statuses,
+		}, out)
+		if err != nil || !bytes.Equal(out[:n], data) {
+			t.Fatalf("re-encode differs: err=%v", err)
 		}
 	})
 }

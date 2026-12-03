@@ -288,6 +288,14 @@ impl RawClient {
         Ok(())
     }
 
+    /// The configured request payload limit, or its default.
+    pub(super) fn max_request_payload_bytes(&self) -> u32 {
+        match self.transport_config.max_request_payload_bytes {
+            0 => crate::protocol::MAX_PAYLOAD_DEFAULT,
+            limit => limit,
+        }
+    }
+
     pub(super) fn ensure_lookup_request_capacity(
         &mut self,
         required: usize,
@@ -300,12 +308,7 @@ impl RawClient {
             return Err(NipcError::Aborted);
         }
         let required = u32::try_from(required).map_err(|_| NipcError::Overflow)?;
-        let max_request_payload_bytes = if self.transport_config.max_request_payload_bytes == 0 {
-            crate::protocol::MAX_PAYLOAD_DEFAULT
-        } else {
-            self.transport_config.max_request_payload_bytes
-        };
-        if required > max_request_payload_bytes {
+        if required > self.max_request_payload_bytes() {
             return Ok(false);
         }
         if self.session_max_request_payload_bytes() >= required {
@@ -414,6 +417,11 @@ impl RawClient {
 
     pub(super) fn request_scratch(&mut self, needed: usize) -> &mut [u8] {
         ensure_client_scratch(&mut self.request_buf, needed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn request_scratch_len(&self) -> usize {
+        self.request_buf.len()
     }
 
     pub(super) fn validate_method(&self, method_code: u16) -> Result<(), NipcError> {

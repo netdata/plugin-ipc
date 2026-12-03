@@ -8,6 +8,7 @@ pub mod apps_lookup;
 pub mod cgroups;
 pub mod cgroups_lookup;
 pub mod cgroups_snapshot;
+pub mod collection_ownership;
 #[doc(hidden)]
 pub mod raw;
 

@@ -2,7 +2,7 @@
 
 mod apps_lookup;
 mod cgroups_lookup;
-mod common;
+pub(super) mod common;
 
 pub use apps_lookup::*;
 pub use cgroups_lookup::*;

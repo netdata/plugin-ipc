@@ -541,6 +541,7 @@ static int service_str_eq(nipc_str_view_t view, const char *s)
 typedef enum {
     LOOKUP_SERVER_CGROUPS = 1,
     LOOKUP_SERVER_APPS = 2,
+    LOOKUP_SERVER_OWNERSHIP = 3,
 } lookup_server_kind_t;
 
 typedef struct {
@@ -553,6 +554,7 @@ typedef struct {
     int worker_count;
     nipc_cgroups_lookup_service_handler_t cgroups_handler;
     nipc_apps_lookup_service_handler_t apps_handler;
+    nipc_collection_ownership_service_handler_t ownership_handler;
     int ready;
     int done;
 } lookup_server_thread_ctx_t;
@@ -568,6 +570,10 @@ static void *lookup_server_thread_fn(void *arg)
         err = nipc_server_init_cgroups_lookup(&ctx->server, TEST_RUN_DIR,
                                               ctx->service, &scfg, worker_count,
                                               &ctx->cgroups_handler);
+    } else if (ctx->kind == LOOKUP_SERVER_OWNERSHIP) {
+        err = nipc_server_init_collection_ownership(
+            &ctx->server, TEST_RUN_DIR, ctx->service, &scfg, worker_count,
+            &ctx->ownership_handler);
     } else {
         err = nipc_server_init_apps_lookup(&ctx->server, TEST_RUN_DIR,
                                            ctx->service, &scfg, worker_count,
@@ -595,6 +601,8 @@ static void start_lookup_server(lookup_server_thread_ctx_t *sctx,
 {
     nipc_cgroups_lookup_service_handler_t cgroups_handler = sctx->cgroups_handler;
     nipc_apps_lookup_service_handler_t apps_handler = sctx->apps_handler;
+    nipc_collection_ownership_service_handler_t ownership_handler =
+        sctx->ownership_handler;
     nipc_server_config_t config = sctx->config;
     int has_config = sctx->has_config;
     int worker_count = sctx->worker_count;
@@ -606,6 +614,7 @@ static void start_lookup_server(lookup_server_thread_ctx_t *sctx,
     sctx->worker_count = worker_count;
     sctx->cgroups_handler = cgroups_handler;
     sctx->apps_handler = apps_handler;
+    sctx->ownership_handler = ownership_handler;
     __atomic_store_n(&sctx->ready, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&sctx->done, 0, __ATOMIC_RELAXED);
     pthread_create(tid, NULL, lookup_server_thread_fn, sctx);
@@ -7796,6 +7805,486 @@ static void test_client_shm_persistent_call_bound_failure_falls_back(void)
 /*  Main                                                               */
 /* ------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------ */
+/*  Collection ownership typed calls                                   */
+/* ------------------------------------------------------------------ */
+
+#define OWNERSHIP_TEST_PROVIDER 0x5151u
+
+static int g_ownership_handler_calls = 0;
+
+static nipc_str_view_t ownership_sv(const char *s)
+{
+    nipc_str_view_t v = { s, (uint32_t)strlen(s) };
+    return v;
+}
+
+static nipc_ownership_req_item_t g_ownership_items[2];
+
+/* A collecting RENEW and a RELEASE. */
+static nipc_ownership_req_t ownership_test_request(void)
+{
+    memset(g_ownership_items, 0, sizeof(g_ownership_items));
+    g_ownership_items[0].intent = NIPC_OWNERSHIP_INTENT_RENEW;
+    g_ownership_items[0].flags = NIPC_OWNERSHIP_FLAG_COLLECTING;
+    g_ownership_items[0].node_id[0] = 0xAB;
+    g_ownership_items[0].group = ownership_sv("dc1");
+    g_ownership_items[0].unit = ownership_sv("snmp:10.0.0.1");
+    g_ownership_items[0].module = ownership_sv("snmp");
+    g_ownership_items[0].job = ownership_sv("core-switch");
+    g_ownership_items[1].intent = NIPC_OWNERSHIP_INTENT_RELEASE;
+    g_ownership_items[1].unit = ownership_sv("snmp:10.0.0.2");
+    g_ownership_items[1].module = ownership_sv("snmp");
+    g_ownership_items[1].job = ownership_sv("edge-switch");
+
+    nipc_ownership_req_t req = {
+        .consumer_id = 77,
+        .consumer_name = ownership_sv("go.d"),
+        .items = g_ownership_items,
+        .item_count = 2,
+    };
+    return req;
+}
+
+/* Answers RENEW items OWNED, or STANDBY when they are not collecting, and
+ * RELEASE items RELEASED. */
+static bool ownership_test_handler(void *user,
+                                   const nipc_ownership_req_view_t *request,
+                                   nipc_ownership_builder_t *builder)
+{
+    (void)user;
+    __atomic_add_fetch(&g_ownership_handler_calls, 1, __ATOMIC_RELAXED);
+    if (request->consumer_id != 77 ||
+        !service_str_eq(request->consumer_name, "go.d"))
+        return false;
+
+    nipc_ownership_builder_set_header(builder, OWNERSHIP_TEST_PROVIDER, 30000,
+                                      5000);
+    for (uint32_t i = 0; i < request->item_count; i++) {
+        nipc_ownership_req_item_t item;
+        if (nipc_ownership_req_item(request, i, &item) != NIPC_OK)
+            return false;
+        uint16_t status = NIPC_OWNERSHIP_STATUS_RELEASED;
+        if (item.intent == NIPC_OWNERSHIP_INTENT_RENEW)
+            status = (item.flags & NIPC_OWNERSHIP_FLAG_COLLECTING)
+                         ? NIPC_OWNERSHIP_STATUS_OWNED
+                         : NIPC_OWNERSHIP_STATUS_STANDBY;
+        if (nipc_ownership_builder_set_status(builder, i, status) != NIPC_OK)
+            return false;
+    }
+    return true;
+}
+
+static bool ownership_failing_handler(void *user,
+                                      const nipc_ownership_req_view_t *request,
+                                      nipc_ownership_builder_t *builder)
+{
+    (void)user;
+    (void)request;
+    (void)builder;
+    return false;
+}
+
+static bool ownership_unset_status_handler(void *user,
+                                           const nipc_ownership_req_view_t *request,
+                                           nipc_ownership_builder_t *builder)
+{
+    (void)user;
+    (void)request;
+    nipc_ownership_builder_set_header(builder, OWNERSHIP_TEST_PROVIDER, 30000,
+                                      5000);
+    return true;
+}
+
+static bool ownership_renew_released_handler(void *user,
+                                             const nipc_ownership_req_view_t *request,
+                                             nipc_ownership_builder_t *builder)
+{
+    (void)user;
+    nipc_ownership_builder_set_header(builder, OWNERSHIP_TEST_PROVIDER, 30000,
+                                      5000);
+    for (uint32_t i = 0; i < request->item_count; i++)
+        nipc_ownership_builder_set_status(builder, i,
+                                          NIPC_OWNERSHIP_STATUS_RELEASED);
+    return true;
+}
+
+static int ownership_view_matches(const nipc_ownership_resp_view_t *view)
+{
+    uint16_t s0 = 0xFFFF, s1 = 0xFFFF;
+    return view->provider_instance == OWNERSHIP_TEST_PROVIDER &&
+           view->lease_ms == 30000 && view->renew_ms == 5000 &&
+           view->item_count == 2 &&
+           nipc_ownership_resp_status(view, 0, &s0) == NIPC_OK &&
+           nipc_ownership_resp_status(view, 1, &s1) == NIPC_OK &&
+           s0 == NIPC_OWNERSHIP_STATUS_OWNED &&
+           s1 == NIPC_OWNERSHIP_STATUS_RELEASED;
+}
+
+static void start_ownership_server(lookup_server_thread_ctx_t *sctx,
+                                   const char *svc,
+                                   nipc_collection_ownership_handler_fn handle,
+                                   pthread_t *tid)
+{
+    memset(sctx, 0, sizeof(*sctx));
+    sctx->ownership_handler.handle = handle;
+    start_lookup_server(sctx, svc, LOOKUP_SERVER_OWNERSHIP, tid);
+}
+
+static void test_collection_ownership_call(void)
+{
+    printf("Test 3i: Typed collection ownership call\n");
+    const char *svc = "svc_ownership";
+    cleanup_all(svc);
+
+    lookup_server_thread_ctx_t sctx;
+    pthread_t tid;
+    start_ownership_server(&sctx, svc, ownership_test_handler, &tid);
+    check("ownership server started",
+          __atomic_load_n(&sctx.ready, __ATOMIC_ACQUIRE) == 1);
+
+    nipc_client_ctx_t client;
+    nipc_client_config_t ccfg = default_client_config();
+    nipc_client_init(&client, TEST_RUN_DIR, svc, &ccfg);
+    nipc_client_refresh(&client);
+    check("ownership client ready", nipc_client_ready(&client));
+
+    nipc_ownership_req_t req = ownership_test_request();
+    nipc_ownership_resp_view_t view;
+    nipc_error_t err = nipc_client_call_collection_ownership(&client, &req, &view);
+    check("ownership call ok", err == NIPC_OK);
+    check("ownership response answers every item",
+          err == NIPC_OK && ownership_view_matches(&view));
+
+    nipc_ownership_req_t probe = req;
+    probe.items = NULL;
+    probe.item_count = 0;
+    err = nipc_client_call_collection_ownership_timeout(&client, &probe, &view,
+                                                        5000);
+    check("ownership probe ok",
+          err == NIPC_OK && view.item_count == 0 &&
+          view.provider_instance == OWNERSHIP_TEST_PROVIDER);
+
+    nipc_client_status_t status;
+    nipc_client_status(&client, &status);
+    check("ownership calls counted", status.call_count == 2 &&
+          status.reconnect_count == 0);
+
+    nipc_client_close(&client);
+    stop_lookup_server(&sctx, tid);
+    cleanup_all(svc);
+}
+
+static void test_collection_ownership_rejects_requests_locally(void)
+{
+    printf("Test 3j: Collection ownership requests rejected before sending\n");
+    const char *svc = "svc_ownership_local";
+    cleanup_all(svc);
+
+    __atomic_store_n(&g_ownership_handler_calls, 0, __ATOMIC_RELAXED);
+    lookup_server_thread_ctx_t sctx;
+    pthread_t tid;
+    start_ownership_server(&sctx, svc, ownership_test_handler, &tid);
+
+    nipc_client_ctx_t client;
+    nipc_client_config_t ccfg = default_client_config();
+    nipc_client_init(&client, TEST_RUN_DIR, svc, &ccfg);
+
+    nipc_ownership_req_t req = ownership_test_request();
+    nipc_ownership_resp_view_t view;
+    check("ownership call before connect is not ready",
+          nipc_client_call_collection_ownership(&client, &req, &view) ==
+              NIPC_ERR_NOT_READY);
+    nipc_client_refresh(&client);
+    check("ownership local client ready", nipc_client_ready(&client));
+
+    check("ownership call without view",
+          nipc_client_call_collection_ownership(&client, &req, NULL) ==
+              NIPC_ERR_BAD_LAYOUT);
+    g_ownership_items[1].flags = NIPC_OWNERSHIP_FLAG_COLLECTING;
+    check("ownership invalid request fails locally",
+          nipc_client_call_collection_ownership(&client, &req, &view) ==
+              NIPC_ERR_BAD_LAYOUT && view.item_count == 0);
+
+    /* Eight items of maximum length are larger than the 4096-byte
+     * configured request limit. */
+    static char unit[NIPC_OWNERSHIP_UNIT_MAX + 1];
+    static char job[NIPC_OWNERSHIP_JOB_MAX + 1];
+    memset(unit, 'u', NIPC_OWNERSHIP_UNIT_MAX);
+    memset(job, 'j', NIPC_OWNERSHIP_JOB_MAX);
+    nipc_ownership_req_item_t big[8];
+    memset(big, 0, sizeof(big));
+    for (int i = 0; i < 8; i++) {
+        big[i].unit.ptr = unit;
+        big[i].unit.len = NIPC_OWNERSHIP_UNIT_MAX;
+        big[i].module = ownership_sv("snmp");
+        big[i].job.ptr = job;
+        big[i].job.len = NIPC_OWNERSHIP_JOB_MAX;
+    }
+    nipc_ownership_req_t oversized = req;
+    oversized.items = big;
+    oversized.item_count = 8;
+    size_t oversized_len = 0;
+    check("ownership oversized request is above the limit",
+          nipc_ownership_req_size(&oversized, &oversized_len) == NIPC_OK &&
+          oversized_len > ccfg.max_request_payload_bytes);
+    check("ownership oversized request overflows",
+          nipc_client_call_collection_ownership(&client, &oversized, &view) ==
+              NIPC_ERR_OVERFLOW);
+    check("ownership client stays connected after overflow",
+          nipc_client_ready(&client));
+    check("ownership server saw no rejected request",
+          __atomic_load_n(&g_ownership_handler_calls, __ATOMIC_RELAXED) == 0);
+
+    req = ownership_test_request();
+    nipc_error_t err = nipc_client_call_collection_ownership(&client, &req, &view);
+    check("ownership call after local rejections ok",
+          err == NIPC_OK && ownership_view_matches(&view));
+    nipc_client_status_t status;
+    nipc_client_status(&client, &status);
+    check("ownership local rejections did not reconnect",
+          status.reconnect_count == 0 && status.connect_count == 1);
+
+    nipc_client_close(&client);
+    stop_lookup_server(&sctx, tid);
+    cleanup_all(svc);
+}
+
+static void test_collection_ownership_abort_ends_session(void)
+{
+    printf("Test 3m2: Collection ownership abort ends the session\n");
+    const char *svc = "svc_ownership_abort";
+    cleanup_all(svc);
+
+    __atomic_store_n(&g_ownership_handler_calls, 0, __ATOMIC_RELAXED);
+    lookup_server_thread_ctx_t sctx;
+    pthread_t tid;
+    start_ownership_server(&sctx, svc, ownership_test_handler, &tid);
+
+    nipc_client_ctx_t client;
+    nipc_client_config_t ccfg = default_client_config();
+    nipc_client_init(&client, TEST_RUN_DIR, svc, &ccfg);
+    nipc_client_refresh(&client);
+    check("ownership abort client ready", nipc_client_ready(&client));
+
+    nipc_client_abort(&client);
+    nipc_ownership_req_t req = ownership_test_request();
+    nipc_ownership_resp_view_t view;
+    check("ownership call with a pending abort is aborted",
+          nipc_client_call_collection_ownership(&client, &req, &view) ==
+              NIPC_ERR_ABORTED);
+    check("ownership abort marks the session broken",
+          client.state == NIPC_CLIENT_BROKEN);
+    check("ownership aborted request was not sent",
+          __atomic_load_n(&g_ownership_handler_calls, __ATOMIC_RELAXED) == 0);
+
+    nipc_client_clear_abort(&client);
+    nipc_client_refresh(&client);
+    check("ownership client ready after the abort is cleared",
+          nipc_client_ready(&client));
+    nipc_error_t err = nipc_client_call_collection_ownership(&client, &req, &view);
+    check("ownership call after abort ok",
+          err == NIPC_OK && ownership_view_matches(&view));
+
+    nipc_client_close(&client);
+    stop_lookup_server(&sctx, tid);
+    cleanup_all(svc);
+}
+
+static void test_collection_ownership_handler_mistakes(void)
+{
+    printf("Test 3k: Collection ownership handler mistakes fail the call\n");
+    struct {
+        const char *svc;
+        nipc_collection_ownership_handler_fn handle;
+        const char *name;
+    } cases[] = {
+        { "svc_ownership_fail", ownership_failing_handler,
+          "ownership handler failure fails the call" },
+        { "svc_ownership_unset", ownership_unset_status_handler,
+          "ownership unset status fails the call" },
+        { "svc_ownership_released", ownership_renew_released_handler,
+          "ownership renew answered released fails the call" },
+        { "svc_ownership_null", NULL,
+          "ownership server without handler fails the call" },
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        cleanup_all(cases[i].svc);
+        lookup_server_thread_ctx_t sctx;
+        pthread_t tid;
+        start_ownership_server(&sctx, cases[i].svc, cases[i].handle, &tid);
+
+        nipc_client_ctx_t client;
+        nipc_client_config_t ccfg = default_client_config();
+        nipc_client_init(&client, TEST_RUN_DIR, cases[i].svc, &ccfg);
+        nipc_client_refresh(&client);
+
+        nipc_ownership_req_t req = ownership_test_request();
+        nipc_ownership_resp_view_t view;
+        check(cases[i].name,
+              nipc_client_call_collection_ownership(&client, &req, &view) ==
+                  NIPC_ERR_BAD_LAYOUT && view.item_count == 0);
+
+        nipc_client_close(&client);
+        stop_lookup_server(&sctx, tid);
+        cleanup_all(cases[i].svc);
+    }
+}
+
+typedef enum {
+    OWNERSHIP_BUG_ITEM_COUNT = 1,
+    OWNERSHIP_BUG_RELEASE_OWNED,
+    OWNERSHIP_BUG_RENEW_RELEASED,
+    OWNERSHIP_BUG_MALFORMED,
+} ownership_provider_bug_t;
+
+static int g_ownership_provider_bug;
+
+/* A raw provider that answers with a structurally valid response that does
+ * not answer the request, or with a malformed one. */
+static nipc_error_t ownership_buggy_provider(void *user,
+                                             const nipc_header_t *request_hdr,
+                                             const uint8_t *request_payload,
+                                             size_t request_len,
+                                             uint8_t *response_buf,
+                                             size_t response_buf_size,
+                                             size_t *response_len_out)
+{
+    (void)user;
+    (void)request_hdr;
+    nipc_ownership_req_view_t request;
+    nipc_error_t err =
+        nipc_ownership_req_decode(request_payload, request_len, &request);
+    if (err != NIPC_OK)
+        return err;
+
+    uint16_t statuses[2] = { NIPC_OWNERSHIP_STATUS_OWNED,
+                             NIPC_OWNERSHIP_STATUS_RELEASED };
+    nipc_ownership_resp_t resp = { OWNERSHIP_TEST_PROVIDER, 30000, 5000,
+                                   statuses, 2 };
+    switch (g_ownership_provider_bug) {
+    case OWNERSHIP_BUG_ITEM_COUNT:
+        resp.item_count = 1;
+        break;
+    case OWNERSHIP_BUG_RELEASE_OWNED:
+        statuses[1] = NIPC_OWNERSHIP_STATUS_OWNED;
+        break;
+    case OWNERSHIP_BUG_RENEW_RELEASED:
+        statuses[0] = NIPC_OWNERSHIP_STATUS_RELEASED;
+        break;
+    default:
+        break;
+    }
+    err = nipc_ownership_resp_encode(&resp, response_buf, response_buf_size,
+                                     response_len_out);
+    if (err == NIPC_OK && g_ownership_provider_bug == OWNERSHIP_BUG_MALFORMED)
+        response_buf[2] = 1; /* non-zero header flags */
+    return err;
+}
+
+static void test_collection_ownership_client_rejects_provider_bugs(void)
+{
+    printf("Test 3l: Collection ownership client rejects provider bugs\n");
+    struct {
+        int bug;
+        nipc_error_t want;
+        const char *name;
+    } cases[] = {
+        { OWNERSHIP_BUG_ITEM_COUNT, NIPC_ERR_BAD_ITEM_COUNT,
+          "ownership wrong item count rejected" },
+        { OWNERSHIP_BUG_RELEASE_OWNED, NIPC_ERR_BAD_LAYOUT,
+          "ownership release answered owned rejected" },
+        { OWNERSHIP_BUG_RENEW_RELEASED, NIPC_ERR_BAD_LAYOUT,
+          "ownership renew answered released rejected" },
+        { OWNERSHIP_BUG_MALFORMED, NIPC_ERR_BAD_LAYOUT,
+          "ownership malformed response rejected" },
+    };
+
+    const char *svc = "svc_ownership_buggy";
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        cleanup_all(svc);
+        g_ownership_provider_bug = cases[i].bug;
+        raw_method_server_thread_ctx_t sctx;
+        pthread_t tid;
+        start_raw_method_server(&sctx, svc, NIPC_METHOD_COLLECTION_OWNERSHIP,
+                                ownership_buggy_provider, &tid);
+
+        nipc_client_ctx_t client;
+        nipc_client_config_t ccfg = default_client_config();
+        nipc_client_init(&client, TEST_RUN_DIR, svc, &ccfg);
+        nipc_client_refresh(&client);
+
+        nipc_ownership_req_t req = ownership_test_request();
+        nipc_ownership_resp_view_t view;
+        nipc_error_t err =
+            nipc_client_call_collection_ownership(&client, &req, &view);
+        check(cases[i].name, err == cases[i].want && view.item_count == 0);
+
+        nipc_client_close(&client);
+        stop_raw_method_server(&sctx, tid);
+    }
+    cleanup_all(svc);
+}
+
+/* A call on a session the server dropped reconnects and sends the request
+ * again; the retried request must arrive intact. */
+static void ownership_retry_case(const char *svc,
+                                 const nipc_server_config_t *scfg,
+                                 const nipc_client_config_t *ccfg,
+                                 const char *name)
+{
+    cleanup_all(svc);
+    lookup_server_thread_ctx_t sctx;
+    pthread_t tid;
+    memset(&sctx, 0, sizeof(sctx));
+    sctx.ownership_handler.handle = ownership_test_handler;
+    sctx.config = *scfg;
+    sctx.has_config = 1;
+    start_lookup_server(&sctx, svc, LOOKUP_SERVER_OWNERSHIP, &tid);
+
+    nipc_client_ctx_t client;
+    nipc_client_init(&client, TEST_RUN_DIR, svc, ccfg);
+    nipc_client_refresh(&client);
+
+    nipc_ownership_req_t req = ownership_test_request();
+    nipc_ownership_resp_view_t view;
+    int first_ok =
+        nipc_client_call_collection_ownership(&client, &req, &view) == NIPC_OK;
+
+    stop_lookup_server(&sctx, tid);
+    memset(&sctx, 0, sizeof(sctx));
+    sctx.ownership_handler.handle = ownership_test_handler;
+    sctx.config = *scfg;
+    sctx.has_config = 1;
+    start_lookup_server(&sctx, svc, LOOKUP_SERVER_OWNERSHIP, &tid);
+
+    nipc_error_t err = nipc_client_call_collection_ownership(&client, &req, &view);
+    nipc_client_status_t status;
+    nipc_client_status(&client, &status);
+    check(name, first_ok && err == NIPC_OK && ownership_view_matches(&view) &&
+                status.reconnect_count >= 1);
+
+    nipc_client_close(&client);
+    stop_lookup_server(&sctx, tid);
+    cleanup_all(svc);
+}
+
+static void test_collection_ownership_retry_after_server_restart(void)
+{
+    printf("Test 3m: Collection ownership call retries after a server restart\n");
+    nipc_server_config_t scfg = default_service_server_config();
+    nipc_client_config_t ccfg = default_client_config();
+    ownership_retry_case("svc_ownership_retry", &scfg, &ccfg,
+                         "ownership call retried after restart");
+#if defined(__linux__) || defined(__FreeBSD__)
+    nipc_server_config_t shm_scfg = default_shm_service_server_config();
+    nipc_client_config_t shm_ccfg = default_shm_service_client_config();
+    ownership_retry_case("svc_ownership_retry_shm", &shm_scfg, &shm_ccfg,
+                         "ownership SHM call retried after restart");
+#endif
+}
+
 int main(void)
 {
     signal(SIGPIPE, SIG_IGN);
@@ -7823,6 +8312,12 @@ int main(void)
     test_lookup_logical_limits(); printf("\n");
     test_cgroups_lookup_rejects_mixed_generation_retry(); printf("\n");
     test_apps_lookup_rejects_mixed_generation_retry(); printf("\n");
+    test_collection_ownership_call(); printf("\n");
+    test_collection_ownership_rejects_requests_locally(); printf("\n");
+    test_collection_ownership_handler_mistakes(); printf("\n");
+    test_collection_ownership_client_rejects_provider_bugs(); printf("\n");
+    test_collection_ownership_retry_after_server_restart(); printf("\n");
+    test_collection_ownership_abort_ends_session(); printf("\n");
 #if defined(__linux__) || defined(__FreeBSD__)
     test_cgroups_lookup_call_shm(); printf("\n");
     test_apps_lookup_call_shm();   printf("\n");

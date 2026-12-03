@@ -10,6 +10,7 @@
  */
 
 #include "netipc/netipc_protocol.h"
+#include "interop_ownership.h"
 #include "interop_path.h"
 #include <fcntl.h>
 #include <stdio.h>
@@ -419,6 +420,30 @@ static int do_encode(int dir_fd) {
         err |= write_file(dir_fd, "apps_lookup_resp_empty.bin", buf, total);
     }
 
+    /* Collection ownership: the shared fixture request, probe and answers. */
+    {
+        const char *req_files[] = { "ownership_req.bin", "ownership_req_empty.bin" };
+        const char *resp_files[] = { "ownership_resp.bin", "ownership_resp_empty.bin" };
+        for (int probe = 0; probe <= 1; probe++) {
+            nipc_ownership_req_t req = ownership_fixture_request(probe != 0);
+            size_t total = 0;
+            if (nipc_ownership_req_encode(&req, buf, sizeof(buf), &total) != NIPC_OK) {
+                fprintf(stderr, "ERROR: encode %s\n", req_files[probe]);
+                err = 1;
+            } else {
+                err |= write_file(dir_fd, req_files[probe], buf, total);
+            }
+
+            nipc_ownership_resp_t resp = ownership_fixture_response(probe != 0);
+            if (nipc_ownership_resp_encode(&resp, buf, sizeof(buf), &total) != NIPC_OK) {
+                fprintf(stderr, "ERROR: encode %s\n", resp_files[probe]);
+                err = 1;
+            } else {
+                err |= write_file(dir_fd, resp_files[probe], buf, total);
+            }
+        }
+    }
+
     return err;
 }
 
@@ -753,6 +778,34 @@ static int do_decode(int dir_fd) {
         CHECK(item.comm.len == 0, "apps_lookup oversized_item comm empty");
     } else {
         g_fail++;
+    }
+
+    /* Collection ownership */
+    {
+        const char *req_files[] = { "ownership_req.bin", "ownership_req_empty.bin" };
+        const char *resp_files[] = { "ownership_resp.bin", "ownership_resp_empty.bin" };
+        for (int probe = 0; probe <= 1; probe++) {
+            n = read_file(dir_fd, req_files[probe], buf, sizeof(buf));
+            if (n > 0) {
+                nipc_ownership_req_view_t view;
+                CHECK(nipc_ownership_req_decode(buf, n, &view) == NIPC_OK &&
+                      view.item_count == (probe ? 0u : OWNERSHIP_ITEMS) &&
+                      ownership_fixture_check_request(&view),
+                      req_files[probe]);
+            } else {
+                g_fail++;
+            }
+
+            n = read_file(dir_fd, resp_files[probe], buf, sizeof(buf));
+            if (n > 0) {
+                nipc_ownership_resp_view_t view;
+                CHECK(nipc_ownership_resp_decode(buf, n, &view) == NIPC_OK &&
+                      ownership_fixture_check_response(&view, probe != 0),
+                      resp_files[probe]);
+            } else {
+                g_fail++;
+            }
+        }
     }
 
     printf("C decode: %d passed, %d failed\n", g_pass, g_fail);
