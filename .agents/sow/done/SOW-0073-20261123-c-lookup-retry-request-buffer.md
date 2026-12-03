@@ -63,8 +63,8 @@ Unknowns:
   handler sees the exact items, for SHM->SHM and baseline-only->SHM restarts. A third case sends an APPS_LOOKUP
   whose response exceeds a fixed 1 KiB server limit: the server must see the same items twice and the call must end
   in `NIPC_ERR_OVERFLOW`. They fail on 1ff116f1dc and pass after, on Linux and Windows.
-- Existing C suites pass (CTest) on Linux and the Windows service suites on MSYS; the ASAN suites, now including
-  `test_robustness` (`tests/run-sanitizer-asan.sh`), report nothing.
+- Existing C suites pass (CTest) on Linux and the Windows service suites on MSYS; `tests/run-sanitizer-asan.sh`, now
+  including `test_robustness`, runs all its suites clean, `test_uds` included once it links again (SOW-0074, #20).
 
 ## Analysis
 
@@ -101,8 +101,8 @@ Affected contracts and surfaces:
 
 - `nipc_client_ctx_t` (new `request_buf`, `request_buf_size`), test fault-site enums (new
   `*_CLIENT_REQUEST_BUF_REALLOC`, appended), internal `nipc_service_platform_ensure_client_request_buffer`
-  (renamed from `..._send_buffer`), C lookup clients, C SHM request framing. No wire or API behaviour change other than
-  the retry now working.
+  (renamed from `..._send_buffer`), C lookup clients, C SHM request framing. Wire format and function signatures are
+  unchanged and the retry now works; the public context layout changes, so consumers rebuild against the new header.
 
 Existing patterns to reuse:
 
@@ -214,10 +214,12 @@ Tests or equivalent validation:
   `ctest --test-dir build -E '^test_uds$'` 31/31 passed (C, Rust, Go and interop suites).
   `test_uds` does not link on this host on main either: `uds_eintr_wrap.c` wraps `__sendmsg64` under
   `__USE_TIME_BITS64`, which glibc 2.41 defines on 64-bit time too, while only `__USE_TIME64_REDIRECTS` redirects
-  `sendmsg`; unrelated to this change, tracked in SOW-0074.
+  `sendmsg`; unrelated to this change, fixed separately by SOW-0074 (#20).
 - Linux ASAN+UBSAN with leak detection (`tests/run-sanitizer-asan.sh` flags, run per binary because of the same
   `test_uds` link failure): test_protocol, test_shm, test_service, test_service_extra, test_cache,
   test_multi_server, test_robustness exit 0, no sanitizer reports.
+- CI on 3ea6a3340e (this change rebased onto 713de64, the #20 fix): the ASAN/UBSAN job runs all 8 suites clean,
+  `test_uds` and `test_robustness` included; TSAN, coverage and the Linux, macOS and Windows targets pass.
 - Windows MSYS, with the review fixes: `test_win_service`, `test_win_service_extra`,
   `test_win_service_payload_limits`, `test_win_robustness`, `test_win_service_guards`,
   `test_win_service_guards_extra` 6/6 passed.
@@ -276,8 +278,8 @@ Artifact maintenance gate:
   no decision this changes.
 - End-user/operator docs: no public behavior change beyond the fix; no doc describes the client scratch buffers.
 - End-user/operator skills: `docs/netipc-integrator-skill.md` does not describe client buffers; unaffected.
-- SOW lifecycle: this SOW moves to `done/` as `completed` in the same commit as the work; SOW-0074 (pending)
-  tracks the `test_uds` link failure found during validation.
+- SOW lifecycle: this SOW moves to `done/` as `completed` in the same commit as the work; SOW-0074 (completed,
+  #20) fixed the `test_uds` link failure found during validation.
 
 Specs update:
 
@@ -301,7 +303,7 @@ Lessons:
 
 Follow-up mapping:
 
-- `test_uds` link failure on 64-bit glibc 2.41: tracked, SOW-0074 (pending).
+- `test_uds` link failure on 64-bit glibc 2.41: implemented separately, SOW-0074 (#20).
 - Forced `realloc` relocation for the baseline->SHM case without a sanitizer: rejected; the ASAN run of
   `test_robustness` catches it every time, and the SHM->SHM and limit cases fail deterministically without it.
 - Full benchmark matrix: rejected for this change; the matrix has no row for the lookup client path and the
@@ -324,4 +326,4 @@ server limit; `test_robustness` now runs under ASAN.
 
 ## Followup
 
-- SOW-0074 (pending): `test_uds` EINTR wrapper guard on 64-bit glibc 2.41.
+- SOW-0074 (completed, #20): `test_uds` EINTR wrapper guard on 64-bit glibc 2.41.
