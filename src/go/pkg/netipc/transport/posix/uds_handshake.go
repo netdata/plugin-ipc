@@ -8,8 +8,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/transport/internal/framing"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/transport/internal/framing"
 )
 
 func headerVersionIncompatible(buf []byte, expectedCode uint16) bool {

@@ -14,7 +14,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
 )
 
 func writeFile(dir, name string, data []byte) {

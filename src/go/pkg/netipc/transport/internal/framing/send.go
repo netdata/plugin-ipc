@@ -3,7 +3,7 @@ package framing
 import (
 	"fmt"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
 )
 
 // HeaderPayloadLen validates header + payload before lengths are encoded into

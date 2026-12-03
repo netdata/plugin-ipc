@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
 )
 
 // allocCallCase is one typed call checked for per-call allocations. Its

@@ -6,8 +6,8 @@ import (
 	"errors"
 	"syscall"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/transport/internal/framing"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/transport/internal/framing"
 )
 
 // Send sends one logical message. Fills magic/version/header_len/payload_len.

@@ -1,7 +1,7 @@
 package cgroups_snapshot
 
 import (
-	raw "github.com/netdata/plugin-ipc/go/pkg/netipc/service/raw"
+	raw "github.com/netdata/plugin-ipc/src/go/pkg/netipc/service/raw"
 )
 
 // Cache is the public L3 client-side cgroups snapshot cache.

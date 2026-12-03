@@ -22,8 +22,8 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
-	windows "github.com/netdata/plugin-ipc/go/pkg/netipc/transport/windows"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
+	windows "github.com/netdata/plugin-ipc/src/go/pkg/netipc/transport/windows"
 )
 
 const (

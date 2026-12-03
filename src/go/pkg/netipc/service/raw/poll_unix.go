@@ -5,7 +5,7 @@ package raw
 import (
 	"syscall"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/internal/syspoll"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/internal/syspoll"
 )
 
 // pollFd polls a file descriptor for readability with a timeout in ms.

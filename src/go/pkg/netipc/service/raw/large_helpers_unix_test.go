@@ -5,7 +5,7 @@ package raw
 import (
 	"fmt"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
 )
 
 // simpleHash: djb2 matching the C implementation

@@ -5,7 +5,7 @@ package cgroups_snapshot
 import (
 	"testing"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
 )
 
 func TestClientAndCacheControlMethodsWindows(t *testing.T) {
