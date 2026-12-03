@@ -169,9 +169,11 @@ int __wrap_bind(int fd, const struct sockaddr *addr, socklen_t len)
     return __real_bind(fd, addr, len);
 }
 
-#if defined(__GLIBC__) && defined(__USE_TIME_BITS64)
+#if defined(__GLIBC__) && defined(__USE_TIME_BITS64) && __TIMESIZE == 32
 /* With 64-bit time_t on 32-bit glibc, sys/socket.h redirects sendmsg to
- * __sendmsg64, so the library references that symbol instead. */
+ * __sendmsg64, so the library references that symbol instead. Newer glibc
+ * releases also define __USE_TIME_BITS64 on 64-bit targets, which have no
+ * __sendmsg64, hence the __TIMESIZE check (glibc's own redirect condition). */
 ssize_t __real___sendmsg64(int fd, const struct msghdr *msg, int flags);
 
 ssize_t __wrap___sendmsg64(int fd, const struct msghdr *msg, int flags)

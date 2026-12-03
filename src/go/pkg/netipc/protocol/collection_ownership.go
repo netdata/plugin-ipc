@@ -213,8 +213,8 @@ func EncodeOwnershipRequest(req *OwnershipRequest, buf []byte) (int, error) {
 		start := Align8(next)
 		size := ownershipItemSize(len(item.Group), len(item.Unit), len(item.Module), len(item.Job))
 		dir := OwnershipReqHdrSize + i*LookupDirEntrySize
-		ne.PutUint32(out[dir:dir+4], uint32(start)) // #nosec G115 -- bounded by OwnershipRequestSize.
-		ne.PutUint32(out[dir+4:dir+8], uint32(size))
+		ne.PutUint32(out[dir:dir+4], uint32(start))  // #nosec G115 -- bounded by OwnershipRequestSize.
+		ne.PutUint32(out[dir+4:dir+8], uint32(size)) // #nosec G115 -- bounded by OwnershipRequestSize.
 		encodeOwnershipItem(item, out[packedStart+start:packedStart+start+size])
 		next = start + size
 	}
@@ -318,7 +318,7 @@ func decodeOwnershipItemInto(item []byte, out *OwnershipRequestItemView) error {
 	if ne.Uint16(item[0:2]) != 1 || ne.Uint16(item[6:8]) != 0 || !validOwnershipIntent(intent, flags) {
 		return ErrBadLayout
 	}
-	limits := [4][2]int{
+	limits := [4][2]uint32{
 		{0, OwnershipGroupMax},
 		{1, OwnershipUnitMax},
 		{1, OwnershipModuleMax},
@@ -333,7 +333,7 @@ func decodeOwnershipItemInto(item []byte, out *OwnershipRequestItemView) error {
 		if uint64(off) != uint64(next) {
 			return ErrBadLayout
 		}
-		if length < uint32(limits[i][0]) || length > uint32(limits[i][1]) {
+		if length < limits[i][0] || length > limits[i][1] {
 			return ErrBadLayout
 		}
 		end, err := lookupStringInto(item, OwnershipReqItemHdrSize, next, int(length), &views[i])
