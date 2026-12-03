@@ -9,7 +9,7 @@
 package raw
 
 import (
-	windows "github.com/netdata/plugin-ipc/go/pkg/netipc/transport/windows"
+	windows "github.com/netdata/plugin-ipc/src/go/pkg/netipc/transport/windows"
 )
 
 // NewCache creates a new L3 cache.

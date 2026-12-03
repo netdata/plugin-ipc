@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/transport/posix"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/transport/posix"
 )
 
 // verifySnapshot checks all items in a snapshot view match expected data.

@@ -3,7 +3,7 @@ package raw
 import (
 	"testing"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
 )
 
 func TestSnapshotMaxItems(t *testing.T) {

@@ -3,8 +3,8 @@
 package raw
 
 import (
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
-	windows "github.com/netdata/plugin-ipc/go/pkg/netipc/transport/windows"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
+	windows "github.com/netdata/plugin-ipc/src/go/pkg/netipc/transport/windows"
 )
 
 // NewStringReverseClient creates a raw client bound to the string-reverse service kind.

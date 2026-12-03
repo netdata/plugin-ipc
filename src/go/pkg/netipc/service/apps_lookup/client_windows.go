@@ -3,8 +3,8 @@
 package apps_lookup
 
 import (
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/service/internal/transportconfig"
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/transport/windows"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/service/internal/transportconfig"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/transport/windows"
 )
 
 func clientConfigToTransport(config ClientConfig) windows.ClientConfig {

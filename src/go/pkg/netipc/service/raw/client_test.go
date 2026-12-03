@@ -6,8 +6,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/transport/posix"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/transport/posix"
 )
 
 const (

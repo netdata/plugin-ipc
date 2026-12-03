@@ -10,11 +10,11 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
-	appslookup "github.com/netdata/plugin-ipc/go/pkg/netipc/service/apps_lookup"
-	cgroupslookup "github.com/netdata/plugin-ipc/go/pkg/netipc/service/cgroups_lookup"
-	cgroups "github.com/netdata/plugin-ipc/go/pkg/netipc/service/cgroups_snapshot"
-	ownership "github.com/netdata/plugin-ipc/go/pkg/netipc/service/collection_ownership"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
+	appslookup "github.com/netdata/plugin-ipc/src/go/pkg/netipc/service/apps_lookup"
+	cgroupslookup "github.com/netdata/plugin-ipc/src/go/pkg/netipc/service/cgroups_lookup"
+	cgroups "github.com/netdata/plugin-ipc/src/go/pkg/netipc/service/cgroups_snapshot"
+	ownership "github.com/netdata/plugin-ipc/src/go/pkg/netipc/service/collection_ownership"
 	"github.com/netdata/plugin-ipc/tests/fixtures/go/internal/ownershipfixture"
 )
 

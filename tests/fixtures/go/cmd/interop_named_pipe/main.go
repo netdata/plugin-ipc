@@ -23,8 +23,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/transport/windows"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/transport/windows"
 )
 
 const authToken uint64 = 0xDEADBEEFCAFEBABE

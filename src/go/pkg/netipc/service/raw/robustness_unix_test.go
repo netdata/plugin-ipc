@@ -21,9 +21,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/internal/syspoll"
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/transport/posix"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/internal/syspoll"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/transport/posix"
 )
 
 const robustHelperEnv = "NETIPC_ROBUSTNESS_HELPER"

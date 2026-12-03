@@ -1,6 +1,6 @@
 package raw
 
-import "github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
+import "github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
 
 // StringReverseHandler serves a single STRING_REVERSE service kind. The
 // request borrows the receive buffer and is valid only during the call;

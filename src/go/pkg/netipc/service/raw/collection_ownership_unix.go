@@ -3,8 +3,8 @@
 package raw
 
 import (
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/transport/posix"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/transport/posix"
 )
 
 // NewCollectionOwnershipClient creates a raw client bound to the collection-ownership service kind.

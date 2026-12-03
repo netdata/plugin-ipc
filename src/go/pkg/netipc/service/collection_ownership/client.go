@@ -3,8 +3,8 @@
 package collection_ownership
 
 import (
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/service/internal/transportconfig"
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/transport/posix"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/service/internal/transportconfig"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/transport/posix"
 )
 
 func clientConfigToTransport(config ClientConfig) posix.ClientConfig {

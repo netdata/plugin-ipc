@@ -1,9 +1,9 @@
 package collection_ownership
 
 import (
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/service/internal/transportconfig"
-	raw "github.com/netdata/plugin-ipc/go/pkg/netipc/service/raw"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/service/internal/transportconfig"
+	raw "github.com/netdata/plugin-ipc/src/go/pkg/netipc/service/raw"
 )
 
 type Client struct {

@@ -1,4 +1,4 @@
-module github.com/netdata/plugin-ipc/go
+module github.com/netdata/plugin-ipc/src/go
 
 go 1.27.0
 

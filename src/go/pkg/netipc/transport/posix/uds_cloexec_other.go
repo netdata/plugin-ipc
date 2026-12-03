@@ -5,7 +5,7 @@ package posix
 import (
 	"syscall"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/internal/syspoll"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/internal/syspoll"
 )
 
 // Sockets must not leak into children a consumer forks and execs: an

@@ -3,8 +3,8 @@
 package cgroups_snapshot
 
 import (
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/service/internal/transportconfig"
-	raw "github.com/netdata/plugin-ipc/go/pkg/netipc/service/raw"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/service/internal/transportconfig"
+	raw "github.com/netdata/plugin-ipc/src/go/pkg/netipc/service/raw"
 )
 
 // NewCache creates a new L3 cache. Does NOT connect.

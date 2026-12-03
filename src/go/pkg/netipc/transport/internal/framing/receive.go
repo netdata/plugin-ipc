@@ -3,7 +3,7 @@ package framing
 import (
 	"fmt"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
 )
 
 // Receiver assembles one framed NetIPC message over a transport-specific

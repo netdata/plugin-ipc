@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
 )
 
 func streamPair(t *testing.T) (int, int) {

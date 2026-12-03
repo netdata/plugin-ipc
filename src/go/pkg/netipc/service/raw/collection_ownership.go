@@ -3,7 +3,7 @@ package raw
 import (
 	"errors"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
 )
 
 // CollectionOwnershipHandler serves a single COLLECTION_OWNERSHIP service

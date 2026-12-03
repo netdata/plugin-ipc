@@ -3,7 +3,7 @@ package raw
 import (
 	"errors"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
 )
 
 // AppsLookupHandler serves a single APPS_LOOKUP service kind. The request

@@ -7,9 +7,9 @@
 package cgroups_snapshot
 
 import (
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/service/internal/transportconfig"
-	raw "github.com/netdata/plugin-ipc/go/pkg/netipc/service/raw"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/service/internal/transportconfig"
+	raw "github.com/netdata/plugin-ipc/src/go/pkg/netipc/service/raw"
 )
 
 // ClientState represents the connection state machine.

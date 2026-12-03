@@ -2,7 +2,7 @@
 
 package posix
 
-import "github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
+import "github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
 
 // platformProfiles limits the handshake to the baseline profile: POSIX SHM
 // needs a futex-style wait (Linux futex, FreeBSD _umtx_op), and Go on

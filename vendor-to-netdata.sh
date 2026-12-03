@@ -85,7 +85,7 @@ run rsync -a --delete \
 # ── Go ───────────────────────────────────────────────────────────────
 # Only pkg/netipc/ is synced. go.mod is NOT copied because the Netdata
 # repo has its own module path and dependencies. After syncing, Go
-# import paths (github.com/netdata/plugin-ipc/go/...) must be adjusted
+# import paths (github.com/netdata/plugin-ipc/src/go/...) must be adjusted
 # to match the Netdata module path if they differ.
 echo -e "${YELLOW}=== Go package ===${NC}"
 GO_SRC="$SRC/go"

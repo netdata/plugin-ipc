@@ -3,7 +3,7 @@ package raw
 import (
 	"sync"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
 )
 
 // SnapshotHandler serves a single CGROUPS_SNAPSHOT service kind. The request

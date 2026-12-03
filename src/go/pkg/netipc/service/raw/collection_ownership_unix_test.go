@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
 )
 
 func testOwnershipHandler(req *protocol.OwnershipRequestView, builder *protocol.OwnershipBuilder) bool {

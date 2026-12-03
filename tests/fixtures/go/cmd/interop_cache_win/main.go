@@ -8,8 +8,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
-	cgroups "github.com/netdata/plugin-ipc/go/pkg/netipc/service/cgroups_snapshot"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
+	cgroups "github.com/netdata/plugin-ipc/src/go/pkg/netipc/service/cgroups_snapshot"
 )
 
 const (

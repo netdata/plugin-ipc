@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
-	raw "github.com/netdata/plugin-ipc/go/pkg/netipc/service/raw"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
+	raw "github.com/netdata/plugin-ipc/src/go/pkg/netipc/service/raw"
 )
 
 const (

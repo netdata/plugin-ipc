@@ -1,6 +1,6 @@
 package raw
 
-import "github.com/netdata/plugin-ipc/go/pkg/netipc/protocol"
+import "github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
 
 // IncrementHandler serves a single INCREMENT service kind.
 type IncrementHandler func(uint64) (uint64, bool)
