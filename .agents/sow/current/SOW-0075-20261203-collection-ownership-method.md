@@ -4,7 +4,7 @@
 
 Status: in-progress
 
-Sub-state: implemented in C, Rust and Go, validated locally on macOS arm64 and Linux arm64, independently reviewed and review findings addressed. Remaining: Windows, x86_64 Linux and 32-bit runs in upstream CI; the SOW closes with the merge.
+Sub-state: implemented in C, Rust and Go, validated on macOS arm64, Linux arm64 and Linux x86_64, independently reviewed and review findings addressed. Remaining: Windows and 32-bit runs in upstream CI; the SOW closes with the merge.
 
 ## Requirements
 
@@ -171,7 +171,9 @@ Tests or equivalent validation:
 - Go: `go vet`, `gofmt -l`, `go test -race -count=1 -p 2` of `protocol`, `service/raw`, `service/collection_ownership` pass; `GOOS=windows go vet`, `GOOS=linux GOARCH=386 go vet` and a `GOARCH=arm` test compile pass; bounded fuzz runs (20 s each) of both new targets pass.
 - Rust (rust:1.91 container, 2 jobs): `cargo test --lib` 442 passed, no warnings; ownership proptests pass.
 - C: CMake build without warnings; ctest suites pass; UBSan clean; bounded standalone fuzz harness runs pass.
-- Not run locally: Windows builds and tests, x86_64 Linux, 32-bit targets, ASan, `cargo fmt` and `clippy` (not in the local image). Upstream CI covers these.
+- Linux x86_64 on the Linux test VM, official stable `rust` image (rustc 1.100.1), Go 1.27.4, gcc 12, 4 CPUs: `cargo fmt --check` (after the fix below), `cargo clippy` with the CI gates, `cargo test --all-targets` (442 lib tests), `go vet` and `go test -race ./...`, CMake build, `ctest` 32/32 (including the Rust and Go suites and codec interop), `tests/interop_codec.sh`, `tests/test_service_interop.sh`, `tests/test_service_shm_interop.sh`, `tests/test_lookup_scale_interop.sh` 45/45 on baseline and SHM, `tests/run-sanitizer-asan.sh` 7/7 with zero findings: all pass.
+- `cargo fmt --check` found two lines in `collection_ownership.rs` not in rustfmt style; fixed.
+- Not run: Windows builds and tests, 32-bit targets. Upstream CI covers these.
 
 Real-use evidence:
 
@@ -226,7 +228,7 @@ Lessons:
 
 Follow-up mapping:
 
-- For the upstream reviewer, not part of this change: the C lookup clients' SHM retry path reuses the send buffer as the payload (suspected existing bug); the remaining-timeout helper is duplicated across three C service files; Rust apps lookup dispatch returns the builder error on handler failure where ownership returns HandlerFailed.
+- For the upstream reviewer, not part of this change: the C apps and cgroups lookup clients encode the request at the start of the client send buffer and pass it as the payload; the SHM send moves the payload behind a header in the same buffer, so a retry sends the header bytes as payload. Observed on Linux x86_64 with a probe built on the existing test helpers: after a server restart, SHM lookup calls fail with BAD_LAYOUT and the next call with NOT_READY, while baseline retries succeed and the ownership client (which encodes on every attempt) retries correctly. The remaining-timeout helper is duplicated across three C service files; Rust apps lookup dispatch returns the builder error on handler failure where ownership returns HandlerFailed.
 
 ## Outcome
 

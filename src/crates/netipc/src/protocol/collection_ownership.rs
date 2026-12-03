@@ -196,7 +196,9 @@ pub fn ownership_request_size(req: &OwnershipRequest<'_>) -> Result<usize, NipcE
 }
 
 fn check_u32(value: usize) -> Result<(), NipcError> {
-    u32::try_from(value).map(drop).map_err(|_| NipcError::Overflow)
+    u32::try_from(value)
+        .map(drop)
+        .map_err(|_| NipcError::Overflow)
 }
 
 /// Writes `req` into `buf` and returns the encoded length.
@@ -491,7 +493,10 @@ impl<'a> OwnershipResponseView<'a> {
         if index >= self.item_count {
             return Err(NipcError::OutOfBounds);
         }
-        Ok(u16_at(self.payload, ownership_resp_item_offset(index as usize)))
+        Ok(u16_at(
+            self.payload,
+            ownership_resp_item_offset(index as usize),
+        ))
     }
 }
 
