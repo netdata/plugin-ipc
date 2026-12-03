@@ -86,8 +86,8 @@ func pendingBound(maxResponsePayload, packetSize uint32, inflight int) int {
 		packets = 1 + (payload-1)/budget
 	}
 	// payload and packets are below 2^32, so the per-response size fits.
-	perResponse := payload + packets*uint64(protocol.HeaderSize+pendingRecordLen()) // #nosec G115 -- a small positive constant.
-	if perResponse > uint64(math.MaxInt)/uint64(inflight) {                         // #nosec G115 -- inflight is positive.
+	perResponse := payload + packets*uint64(protocol.HeaderSize+pendingRecordLen())
+	if perResponse > uint64(math.MaxInt)/uint64(inflight) {
 		return math.MaxInt
 	}
 	return int(perResponse * uint64(inflight)) // #nosec G115 -- checked against math.MaxInt above.

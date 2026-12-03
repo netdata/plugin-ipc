@@ -159,8 +159,8 @@ Implementation choices within those decisions:
 ### 2026-12-03 (pull request review and CI)
 
 - Bot review on the pull request: 15 findings, dispositions under Validation. Fixed: the Go and Rust typed clients grew their retained request buffer before checking the configured limit; the C typed client left the session READY when a pending abort ended a call; three contract sentences (status rules for `RELEASE`, duplicate delivery, Level 2 retry); test assertions and fuzz oracle gaps.
-- CI: the sanitizer, coverage, aarch64-gnu and CodeQL C jobs failed to link `test_uds` on the runners' newer glibc, which defines `__USE_TIME_BITS64` on 64-bit targets too; the test wrapper for `__sendmsg64` now also requires `__TIMESIZE == 32`, glibc's own redirect condition. `main` fails the same way. Reproduced and verified in an Ubuntu 26.10 container (glibc 2.44).
-- CI: the Go static analysis job installs the latest gosec, which reports G115 on two lines of `uds_send.go` (also on `main`) and on two lines of the ownership codec; all four conversions are bounded and now carry the repository's `#nosec G115` reason, or no longer convert.
+- CI: the sanitizer, coverage, aarch64-gnu and CodeQL C jobs failed to link `test_uds` on the runners' newer glibc, which defines `__USE_TIME_BITS64` on 64-bit targets too; the test wrapper for `__sendmsg64` now also requires `__TIMESIZE == 32`, glibc's own redirect condition. `main` fails the same way. Reproduced and verified in an Ubuntu 26.10 container (glibc 2.44). The guard and its comment are byte-identical to the open plugin-ipc#20, so this hunk drops out of the diff once that pull request merges.
+- CI: the Go static analysis job installs the latest gosec, which reports G115 on two lines of the ownership codec; both conversions are bounded: one carries the repository's `#nosec G115` reason, the other no longer converts. gosec reports two more G115 lines in `uds_send.go` only when it runs for macOS; for Linux, as in CI, `main` is clean, so that file stays unchanged.
 
 ## Validation
 
