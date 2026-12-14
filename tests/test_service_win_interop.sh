@@ -3,14 +3,13 @@
 # test_service_win_interop.sh - Cross-language L2 service interop tests (Windows).
 #
 # Tests all 9 directed pairs: C, Rust, and Go servers and clients.
-# Each test starts a managed server with a cgroups handler (3 items),
-# the client connects, calls snapshot, verifies items.
-# All pairs run twice: once normally and once with a 300 ms server handler.
+# Each pair checks a cgroups snapshot with normal and slow handlers,
+# then a six-item collection ownership request and an empty probe.
 #
 # Expects:
 #   $INTEROP_SVC_C    path to the C interop_service_win binary
 #   $INTEROP_SVC_RS   path to the Rust interop_service_win binary
-#   $INTEROP_SVC_GO   path to the Go interop_service_win binary (optional)
+#   $INTEROP_SVC_GO   path to the Go interop_service_win binary (optional outside GitHub Actions)
 #
 # Returns 0 on all-pass, 1 on any failure.
 
@@ -30,6 +29,7 @@ FAIL=0
 SKIP=0
 TIMEOUT=10
 HANDLER_DELAY_MS=""
+MODE_PREFIX=""
 
 # Resolve binary paths
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -72,6 +72,10 @@ check_binaries() {
         exit 1
     fi
     if [[ $HAS_GO -eq 0 ]]; then
+        if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+            echo -e "${RED}Missing Go binary: $INTEROP_SVC_GO${NC}" >&2
+            exit 1
+        fi
         echo -e "${YELLOW}Go binary not found: $INTEROP_SVC_GO (Go tests will be skipped)${NC}" >&2
     fi
 }
@@ -93,7 +97,7 @@ run_test() {
     local server_log="${RUN_DIR_HOST}/${service}.server.log"
     if ! interop_start_server "$TIMEOUT" "$server_log" \
         env NIPC_PROFILE="${NIPC_PROFILE:-}" NIPC_HANDLER_DELAY_MS="$HANDLER_DELAY_MS" \
-        "$server_bin" server "$RUN_DIR" "$service"; then
+        "$server_bin" "${MODE_PREFIX}server" "$RUN_DIR" "$service"; then
         echo -e "${RED}FAIL${NC} (server not ready)"
         cat "$server_log" >&2 2>/dev/null || true
         interop_stop_server
@@ -104,7 +108,7 @@ run_test() {
     # The server printed READY after binding, so the client connects once.
     local client_out rc
     set +e
-    client_out=$(env NIPC_PROFILE="${NIPC_PROFILE:-}" "$client_bin" client "$RUN_DIR" "$service" 2>&1)
+    client_out=$(env NIPC_PROFILE="${NIPC_PROFILE:-}" "$client_bin" "${MODE_PREFIX}client" "$RUN_DIR" "$service" 2>&1)
     rc=$?
     set -e
 
@@ -120,7 +124,7 @@ run_test() {
     PASS=$((PASS + 1))
 }
 
-# Run all 9 directed pairs; HANDLER_DELAY_MS slows every server handler.
+# Run all nine directed pairs for the selected fixture modes.
 run_all_pairs() {
     local suffix="$1"
     local label="$2"
@@ -168,8 +172,9 @@ main() {
 
     # Handlers slower than the clients' 100 ms abort-poll slice must still
     # complete within the call timeout (SOW-0041).
-    HANDLER_DELAY_MS=300
-    run_all_pairs "_slow" " (300 ms handler)"
+    HANDLER_DELAY_MS=300 run_all_pairs "_slow" " (300 ms handler)"
+
+    MODE_PREFIX=ownership- run_all_pairs "_ownership" " (COLLECTION_OWNERSHIP)"
 
     echo ""
     echo -e "=== Results: ${GREEN}${PASS} passed${NC}, ${RED}${FAIL} failed${NC}, ${YELLOW}${SKIP} skipped${NC} ==="
