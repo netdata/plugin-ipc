@@ -167,6 +167,9 @@ PR review decisions by the user on 2026-12-14:
    and unit. Route both spellings to the same decision in a single group.
 5. Update the human-written PR description with the corrected lease and
    replay semantics, shared changes and validation. Preserve draft status.
+6. Include the two Rust transitive patch updates from CI in a separate
+   commit. Limit the dependency change to serde_json 1.0.157 and rustix
+   1.1.6 with their Cargo checksums. No manifest or dependency additions.
 
 Decided by the user on 2026-12-03:
 
@@ -308,6 +311,19 @@ Implementation choices within those decisions:
   64-bit targets without a suppression. The targeted Linux integer
   conversion check passed on the pinned and corrected packages. Go vet
   and race tests passed for the affected service code.
+
+### Rust lockfile follow-up
+
+- The Rust static analysis job at f52622b stopped on serde_json 1.0.149
+  and also reported rustix 1.1.4. The lockfile was unchanged from main
+  at daafe65. The separate libc update in PR #16 does not address these
+  pins. The user approved both transitive patch updates to unblock CI.
+- The lockfile matched Cargo's isolated resolution byte for byte. Locked
+  offline all-target tests passed on stable and 1.91.0 with 449 library
+  tests each. The normal dependency tree still contains only libc 0.2.186.
+  No wire, public API, benchmark path or integration guidance changes.
+  The final Go code passed the Linux race suite, native Linux vet,
+  Windows service and protocol vet and Linux 386 ownership tests.
 
 ### Original validation
 
