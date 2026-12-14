@@ -582,20 +582,14 @@ fn run_ownership_server(run_dir: &str, service: &str) -> i32 {
         2,
     );
     let stop_flag = server.running_flag();
-    let wake_run_dir = run_dir.to_string();
-    let wake_service = service.to_string();
-    let wake_config = ownership_client_config();
+    let stop = server.stop_handle();
 
     let listening = server.listening_signal();
     serve(
         listening,
         stop_flag,
         Duration::from_secs(120),
-        move || {
-            let mut wake =
-                CollectionOwnershipClient::new(&wake_run_dir, &wake_service, wake_config);
-            let _ = wake.refresh();
-        },
+        move || stop.stop(),
         move || server.run(),
     )
 }

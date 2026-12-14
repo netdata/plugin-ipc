@@ -1032,5 +1032,10 @@ fn ownership_status_matches_intent_rules() {
         let renew = ownership_status_matches_intent(OWNERSHIP_INTENT_RENEW, status);
         assert_eq!((release, renew), (released, !released), "status {status}");
     }
-    assert!(!ownership_status_matches_intent(OWNERSHIP_INTENT_RENEW, 3));
+    for (intent, status) in [
+        (u16::MAX, OWNERSHIP_STATUS_OWNED),
+        (OWNERSHIP_INTENT_RENEW, u16::MAX),
+    ] {
+        assert!(!ownership_status_matches_intent(intent, status));
+    }
 }

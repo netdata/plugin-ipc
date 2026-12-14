@@ -54,8 +54,8 @@ type OwnershipRequest struct {
 }
 
 // OwnershipRequestView is a decoded, validated request. It borrows the
-// request buffer and is valid only while that buffer lives; copy what you
-// keep.
+// request buffer. Copy what you keep before the buffer is reused or the
+// service handler returns.
 type OwnershipRequestView struct {
 	ConsumerID   uint64
 	ConsumerName CStringView
@@ -65,7 +65,8 @@ type OwnershipRequestView struct {
 }
 
 // OwnershipRequestItemView is one decoded request item. Its strings borrow
-// the request buffer.
+// the request buffer. Copy them before that buffer is reused or the
+// service handler returns.
 type OwnershipRequestItemView struct {
 	Intent uint16
 	Flags  uint16
@@ -86,7 +87,8 @@ type OwnershipResponse struct {
 }
 
 // OwnershipResponseView is a decoded, validated response. It borrows the
-// response buffer and is valid only while that buffer lives.
+// response buffer. Copy what you keep before the buffer is reused or
+// the next call on the same client.
 type OwnershipResponseView struct {
 	ProviderInstance uint64
 	LeaseMs          uint32
@@ -111,12 +113,12 @@ func validOwnershipStatus(status uint16) bool {
 }
 
 // OwnershipStatusMatchesIntent reports whether status is a valid answer to
-// a request item with intent: RELEASED for RELEASE, anything else for RENEW.
+// a request item with intent: RELEASED for RELEASE, any other defined status for RENEW.
 func OwnershipStatusMatchesIntent(intent, status uint16) bool {
 	if intent == OwnershipIntentRelease {
 		return status == OwnershipStatusReleased
 	}
-	return status != OwnershipStatusReleased
+	return intent == OwnershipIntentRenew && validOwnershipStatus(status) && status != OwnershipStatusReleased
 }
 
 func validOwnershipHeaderValues(providerInstance uint64, leaseMs, renewMs uint32) bool {
@@ -589,7 +591,10 @@ func (b *OwnershipBuilder) Finish() (int, error) {
 // decode error; a handler that fails, or that leaves a status unset or
 // answers an item against its intent, returns ErrHandlerFailed.
 func DispatchCollectionOwnership(req []byte, resp []byte, handler func(*OwnershipRequestView, *OwnershipBuilder) bool) (int, error) {
-	scratch := ownershipScratchPool.Get().(*ownershipScratch)
+	scratch, ok := ownershipScratchPool.Get().(*ownershipScratch)
+	if !ok {
+		scratch = new(ownershipScratch)
+	}
 	defer scratch.release()
 	request := &scratch.view
 	if err := decodeOwnershipRequestInto(req, request); err != nil {

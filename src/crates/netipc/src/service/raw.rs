@@ -42,7 +42,7 @@ pub use dispatch::{DispatchError, DispatchHandler};
 pub use increment::{IncrementHandler, increment_dispatch};
 #[cfg(test)]
 pub(crate) use server::RunningTestServer;
-pub use server::{ListeningSignal, ManagedServer};
+pub use server::{ListeningSignal, ManagedServer, StopHandle};
 pub use string_reverse::{StringReverseHandler, string_reverse_dispatch};
 
 #[cfg(all(test, any(target_os = "linux", target_os = "freebsd")))]

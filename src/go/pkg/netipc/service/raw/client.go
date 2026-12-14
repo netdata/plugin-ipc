@@ -52,7 +52,7 @@ func (c *Client) resolvedCallTimeout(timeoutMs uint32) uint32 {
 // beginOp starts a call or refresh: one deadline, timeoutMs resolved as for
 // calls, bounds every connect, handshake, attach and retry inside it.
 func (c *Client) beginOp(timeoutMs uint32) {
-	c.opDeadline = monotime.After(time.Duration(c.resolvedCallTimeout(timeoutMs)) * time.Millisecond)
+	c.opDeadline = c.newCallDeadline(timeoutMs)
 }
 
 func (c *Client) endOp() {
@@ -212,16 +212,16 @@ func (c *Client) noteResponseCapacity(payloadLen uint32) {
 // reconnect more than once while negotiated capacities grow. One deadline,
 // from timeoutMs, bounds the attempts and every reconnect.
 func (c *Client) callWithRetry(timeoutMs uint32, attempt func() error) error {
-	// Fail fast if not READY
-	if c.state != StateReady {
-		c.errorCount++
-		return protocol.ErrNotReady
+	return c.callWithRetryUntil(c.newCallDeadline(timeoutMs), attempt)
+}
+
+// Preserve the original deadline when a typed call has already spent part
+// of its budget preparing the request or negotiating capacity.
+func (c *Client) callWithRetryUntil(deadline int64, attempt func() error) error {
+	if err := c.ensureReadyForCall(); err != nil {
+		return err
 	}
-	if c.abortRequested.Load() {
-		c.errorCount++
-		return protocol.ErrAborted
-	}
-	c.beginOp(timeoutMs)
+	c.opDeadline = deadline
 	defer c.endOp()
 
 	// Cap overflow-driven retries: payloads grow by powers of 2, so 8
@@ -271,7 +271,11 @@ func (c *Client) callWithRetry(timeoutMs uint32, attempt func() error) error {
 
 		c.disconnect()
 		c.state = StateBroken
-
+		if overflowRetries >= 8 {
+			c.errorCount++
+			return firstErr
+		}
+		overflowRetries++
 		c.state = c.tryConnect()
 		if c.state != StateReady {
 			c.errorCount++
@@ -283,14 +287,6 @@ func (c *Client) callWithRetry(timeoutMs uint32, attempt func() error) error {
 			c.sessionMaxResponsePayloadBytes() <= prevResp &&
 			c.config.MaxRequestPayloadBytes <= prevCfgReq &&
 			c.config.MaxResponsePayloadBytes <= prevCfgResp {
-			c.disconnect()
-			c.state = StateBroken
-			c.errorCount++
-			return firstErr
-		}
-
-		overflowRetries++
-		if overflowRetries >= 8 {
 			c.disconnect()
 			c.state = StateBroken
 			c.errorCount++
@@ -351,6 +347,9 @@ func (c *Client) doRawCallWithTimeout(methodCode uint16, reqPayload []byte, time
 		return protocol.Header{}, nil, protocol.ErrBadLayout
 	}
 	if respHdr.MessageID != hdr.MessageID {
+		return protocol.Header{}, nil, protocol.ErrBadLayout
+	}
+	if methodCode == protocol.MethodCollectionOwnership && !validOwnershipEnvelope(respHdr, len(payload)) {
 		return protocol.Header{}, nil, protocol.ErrBadLayout
 	}
 	switch respHdr.TransportStatus {

@@ -710,10 +710,7 @@ typedef enum {
   NIPC_OWNERSHIP_STATUS_INVALID_UNIT = 5,
 } nipc_ownership_status_t;
 
-/*
- * One request item. Encode input and decoded item share this type; a
- * decoded item's strings borrow the request buffer.
- */
+/* One request item for encoding. */
 typedef struct {
   uint16_t intent; /* nipc_ownership_intent_t */
   uint16_t flags;  /* NIPC_OWNERSHIP_FLAG_* */
@@ -724,6 +721,10 @@ typedef struct {
   nipc_str_view_t job;
 } nipc_ownership_req_item_t;
 
+/* A decoded item borrows its strings from the request buffer. Copy them
+ * before the buffer changes or the service handler returns. */
+typedef nipc_ownership_req_item_t nipc_ownership_req_item_view_t;
+
 /* Request encode input. The strings need no NUL terminator. */
 typedef struct {
   uint64_t consumer_id;
@@ -732,7 +733,8 @@ typedef struct {
   uint32_t item_count;
 } nipc_ownership_req_t;
 
-/* Decoded, validated request. Borrows the request buffer. */
+/* Borrows the validated request buffer. Copy any data needed after the
+ * buffer changes or the service handler returns. */
 typedef struct {
   uint64_t consumer_id;
   nipc_str_view_t consumer_name;
@@ -750,7 +752,8 @@ typedef struct {
   uint32_t item_count;
 } nipc_ownership_resp_t;
 
-/* Decoded, validated response. Borrows the response buffer. */
+/* Borrows the validated response buffer. Copy any data needed after the
+ * buffer changes or the next call on the same client. */
 typedef struct {
   uint64_t provider_instance;
   uint32_t lease_ms;
@@ -787,7 +790,7 @@ nipc_error_t nipc_ownership_req_decode(const void *buf, size_t buf_len,
                                        nipc_ownership_req_view_t *out);
 nipc_error_t nipc_ownership_req_item(const nipc_ownership_req_view_t *view,
                                      uint32_t index,
-                                     nipc_ownership_req_item_t *out);
+                                     nipc_ownership_req_item_view_t *out);
 
 /* Encoded length of a response with item_count items. */
 nipc_error_t nipc_ownership_resp_size(uint32_t item_count, size_t *size_out);
@@ -801,7 +804,7 @@ nipc_error_t nipc_ownership_resp_status(const nipc_ownership_resp_view_t *view,
                                         uint32_t index, uint16_t *status_out);
 
 /* True if status answers an item with intent: RELEASED for RELEASE, any
- * other status for RENEW. */
+ * other defined status for RENEW. Unknown intents and statuses fail. */
 bool nipc_ownership_status_matches_intent(uint16_t intent, uint16_t status);
 
 /* Prepare b for item_count items. NIPC_ERR_OVERFLOW if buf cannot hold

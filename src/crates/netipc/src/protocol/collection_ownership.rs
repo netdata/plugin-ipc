@@ -75,7 +75,8 @@ pub struct OwnershipRequestView<'a> {
     payload: &'a [u8],
 }
 
-/// One decoded request item. Its strings borrow the request buffer.
+/// One decoded request item. The strings borrow the request buffer.
+/// Copy them before that buffer is reused or the handler returns.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OwnershipRequestItemView<'a> {
     pub intent: u16,
@@ -97,7 +98,7 @@ pub struct OwnershipResponse<'a> {
 }
 
 /// A decoded, validated response. It borrows the response buffer and is
-/// valid only while that buffer lives.
+/// valid only while that buffer lives. Copy any data needed later.
 #[derive(Debug, Clone, Copy)]
 pub struct OwnershipResponseView<'a> {
     pub provider_instance: u64,
@@ -120,12 +121,14 @@ fn valid_ownership_status(status: u16) -> bool {
 }
 
 /// Reports whether `status` is a valid answer to a request item with
-/// `intent`: RELEASED for RELEASE, anything else for RENEW.
+/// `intent`: RELEASED for RELEASE, any other defined status for RENEW.
 pub fn ownership_status_matches_intent(intent: u16, status: u16) -> bool {
     if intent == OWNERSHIP_INTENT_RELEASE {
         status == OWNERSHIP_STATUS_RELEASED
     } else {
-        status != OWNERSHIP_STATUS_RELEASED
+        intent == OWNERSHIP_INTENT_RENEW
+            && valid_ownership_status(status)
+            && status != OWNERSHIP_STATUS_RELEASED
     }
 }
 

@@ -91,7 +91,7 @@ ownership_fixture_check_request(const nipc_ownership_req_view_t *view) {
         return false;
     for (uint32_t i = 0; i < view->item_count; i++) {
         const nipc_ownership_req_item_t *want = &ownership_fixture_items[i];
-        nipc_ownership_req_item_t item;
+        nipc_ownership_req_item_view_t item;
         if (nipc_ownership_req_item(view, i, &item) != NIPC_OK ||
             item.intent != want->intent || item.flags != want->flags ||
             memcmp(item.node_id, want->node_id, sizeof(item.node_id)) != 0 ||

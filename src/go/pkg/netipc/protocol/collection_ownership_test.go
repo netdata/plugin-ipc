@@ -372,6 +372,15 @@ func encodeOwnershipTestResponse(t *testing.T) []byte {
 	return buf
 }
 
+func TestOwnershipResponseDecodeRejectsEveryTruncation(t *testing.T) {
+	buf := encodeOwnershipTestResponse(t)
+	for n := range len(buf) {
+		if _, err := DecodeOwnershipResponse(buf[:n]); !errors.Is(err, ErrTruncated) {
+			t.Fatalf("prefix %d: got %v, want ErrTruncated", n, err)
+		}
+	}
+}
+
 func TestOwnershipResponseDecodeRejects(t *testing.T) {
 	tests := map[string]struct {
 		mutate  func([]byte) []byte
@@ -570,6 +579,10 @@ func TestDispatchCollectionOwnership(t *testing.T) {
 }
 
 func TestOwnershipStatusMatchesIntent(t *testing.T) {
+	if OwnershipStatusMatchesIntent(0xffff, OwnershipStatusOwned) ||
+		OwnershipStatusMatchesIntent(OwnershipIntentRenew, 0xffff) {
+		t.Fatal("unknown intent or status accepted")
+	}
 	for status := range OwnershipStatusInvalidUnit + 1 {
 		if got, want := OwnershipStatusMatchesIntent(OwnershipIntentRelease, status), status == OwnershipStatusReleased; got != want {
 			t.Fatalf("release answered %d: got %v, want %v", status, got, want)

@@ -122,7 +122,49 @@ Open decisions:
 
 - None; see Implications And Decisions.
 
+### Review gate for PR #21, 2026-12-14
+
+- Scope and evidence. Review daafe65...3479100 against the method 6 contract,
+  the Level 1 header and capacity rules, Level 2 retries and session lifecycle,
+  the three implementations, all fixture families and GitHub checks. Downstream
+  netdata/netdata @ 1b5ddf3fbf981b150c4d86e92736867ae0eb34e9 uses the
+  pinned module in src/go/pkg/ownership/{consumer,provider}.go. No pin change.
+- Cause. Generic envelope dispatch assumes batching is allowed, and the typed
+  codec only sees the inner payload. Public intent checks assume decoded enums.
+  Response capacity tests use a server budget that already fits. C promotes
+  its initial default into a ceiling. Call preparation can outlive the deadline.
+- Plan. Exercise invalid envelopes and enums before changing checks, verify
+  terminal client state and real negotiated growth. Keep checks at the layer
+  that sees each invariant. Reuse the service retry mechanisms, error mappings,
+  test peers and fixtures. Clarify replay semantics without changing wire bytes.
+- Blast radius. Preserve valid messages, probes and multi-unit requests. Test
+  existing methods on any shared path. The downstream deployment configures
+  explicit budgets and uses a single outer item.
+- Performance. The method 6 predicate and dispatch run per item or request
+  (protocol/collection_ownership.go:115,592 and equivalents). No ownership
+  rows exist in tests/run-posix-bench.sh:915-927. Keep shared checks off
+  successful benchmark paths where possible and reassess the final diff.
+- Validation. Targeted failing then passing cases, CTest, race tests, Rust
+  MSRV and stable, interop on baseline and SHM, downstream ownership tests,
+  independent follow-up on the changed interactions and upstream CI.
+- Artifacts. Apply the gate above to all edits. Record only synthetic cases,
+  public revisions and aggregate results. No credentials, personal names or
+  workstation details in evidence, docs, skills, instructions or comments.
+- Decisions. Ready under the user decisions below. Reuse the Rust server's
+  detached handle. Test shared terminal errors and the eighth resend in
+  addition to ownership. These changes apply on stop and error paths.
+  The lease identity evidence is src/go/plugin/ha/internal/ownersvc/service.go:399
+  and src/go/pkg/ownership/consumer_test.go:210-231 at the revision above.
+
 ## Implications And Decisions
+
+PR review decisions by the user on 2026-12-14:
+
+1. Close the session after terminal service errors for all Go and Rust methods.
+2. Allow all eight overflow retries in the shared C, Rust and Go clients.
+3. Expose the existing Rust stop handle through the new ownership facade only.
+4. Match the HA provider. Keep a lease holder per consumer, group spelling
+   and unit. Route both spellings to the same decision in a single group.
 
 Decided by the user on 2026-12-03:
 
@@ -134,7 +176,7 @@ Decided by the user on 2026-12-03:
 
 Implementation choices within those decisions:
 
-- One typed call is one request and one response; no transparent split. An oversized request fails with an overflow error before sending.
+- One typed call is one logical request and one response. Reconnects may replay the request in full. An oversized request fails with an overflow error before sending.
 - Request packing is canonical (items at the first aligned offset, zero padding), so a request that decodes re-encodes to the same bytes; the Go fuzz target checks this.
 - Response items are fixed-size with no directory; the builder starts every status as unset and the typed server rejects unset statuses and intent/status mismatches as handler failures.
 
@@ -162,7 +204,78 @@ Implementation choices within those decisions:
 - CI: the sanitizer, coverage, aarch64-gnu and CodeQL C jobs failed to link `test_uds` on the runners' newer glibc, which defines `__USE_TIME_BITS64` on 64-bit targets too; the test wrapper for `__sendmsg64` now also requires `__TIMESIZE == 32`, glibc's own redirect condition. `main` fails the same way. Reproduced and verified in an Ubuntu 26.10 container (glibc 2.44). The guard and its comment are byte-identical to the open plugin-ipc#20, so this hunk drops out of the diff once that pull request merges.
 - CI: the Go static analysis job installs the latest gosec, which reports G115 on two lines of the ownership codec; both conversions are bounded: one carries the repository's `#nosec G115` reason, the other no longer converts. gosec reports two more G115 lines in `uds_send.go` only when it runs for macOS; for Linux, as in CI, `main` is clean, so that file stays unchanged.
 
+### 2026-12-14 (PR #21 review)
+
+- Independent reviews covered codecs and fixtures, services and lifecycle,
+  and the pinned Go HA callers. Reproduced a batch reaching the handler,
+  malformed reply headers being accepted, invalid enum pairs passing the
+  public helpers and a worker staying alive after a terminal error.
+  Validated the outer envelope before dispatch and reply handling. Kept
+  unsupported-method handling separate from terminal dispatch failures.
+- Confirmed the old 200-item resize tests never reconnected. Changed them
+  to negotiate the default and assert one reconnect. The new Go and Rust
+  16,384-item calls failed before the eighth resend. All three shared retry
+  loops now try the last connection. C also separates the 64 KiB starting
+  capacity from the growth ceiling and checks the configured request limit
+  before the session limit. Its 8,192-item case failed before this change.
+- Checked Unix and Windows worker loops, shared retry and abort paths,
+  typed deadline accounting, zero-unit probes and unknown status handling.
+  Preserved a single deadline from request preparation through replay.
+  Used the existing Rust stop handle on the ownership facade. Added a
+  borrowed C item view name without changing the layout.
+- All 15 existing review threads were resolved at 3479100. Codacy flagged
+  the unchecked Go pool assertion. The private pool only stored one type,
+  but a checked assertion also lets an empty pool use the same path.
+  No suppression or wire change was needed.
+- Synchronized the codec contract, Level 2 guide and integrator guidance
+  on separate lease keys, delayed renewals and releases, and shutdown.
+  Registered ownership in the default typed CTest selections and extended
+  Go fuzz selection. The project workflow and runtime skills are unchanged.
+
 ## Validation
+
+### PR review validation, 2026-12-14
+
+- Linux x86_64 CTest passed 32 tests. The full-backing-store fixture
+  skipped without its special mount. Both service matrices passed 45/45
+  with baseline and SHM selected, including all nine ownership pairings.
+  Codec interop matched all four ownership payloads. ASan/UBSan passed
+  all seven C suites. Both new Go fuzz targets were listed by extended
+  CTest and their seeds ran with the extended tag.
+- Rust 1.91.0 and stable 1.100.1 passed formatting and all-target tests
+  (449 library tests each, 23 ignored). Stable Clippy passed the CI gates.
+  Go race tests and vet passed on Linux and macOS. The macOS C and Go
+  build passed 17/17 CTests. Cross-builds covered Windows and FreeBSD Go.
+  Windows and Linux 386 protocol and service vet passed. Full Windows
+  cross-vet flags pre-existing unsafe pointer uses in the SHM transport.
+  Native Windows, 32-bit and macOS Rust execution remain with CI. No
+  native FreeBSD runner was available.
+- Real use at the Netdata revision above passed `go test -race -count=1`
+  for `./pkg/ownership` and `./plugin/ha/...` using a temporary module
+  replacement. This includes failover, restart and cross-process tests.
+  The downstream dependency files did not change.
+- Coverage of ownership files on Linux. C codec 98.4% and service 94.9%.
+  Rust LLVM line coverage 99.76% codec, 94.82% typed and 98.46% raw.
+  Go statement coverage 93.7% codec, 100% typed and 93.3% raw.
+  The C script passed its tests but failed the per-file threshold for
+  UDS (84.8%) and SHM (89.8%), identical at 3479100. Total C coverage
+  was 92.1% on both revisions. The Go coverage script reported 89.4%
+  overall against 89.3% at 3479100. The remaining gap to 90% is tracked
+  in SOW-0068. No thresholds changed.
+- Steady-state review. The common request and response paths now check
+  the method code before checking the ownership envelope (Go raw/server.go:335
+  and raw/client.go:352, Rust raw/collection_ownership.rs:11 and C
+  netipc_service_common.c:391,632). No item walk or allocation is added to
+  other methods. Compared release builds with 3479100 using the POSIX
+  drivers on Linux x86_64 for all three languages, same-language pairs,
+  baseline and SHM, single, batch and snapshot. Short samples varied.
+  Seven alternating pairs on fixed CPU sets for the largest initial drops
+  gave median changes of -1.8% Go and +5.8% Rust for SHM ping-pong and
+  +7.8% C for SHM snapshot. Ranges overlapped in all three cases. These
+  are diagnostics, not a full matrix or a performance floor result.
+  The drivers have no ownership scenario.
+
+### Original validation
 
 Acceptance criteria evidence:
 

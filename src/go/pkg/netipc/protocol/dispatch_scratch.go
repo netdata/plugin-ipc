@@ -40,7 +40,7 @@ type ownershipScratch struct {
 	builder OwnershipBuilder
 }
 
-var ownershipScratchPool = sync.Pool{New: func() any { return new(ownershipScratch) }}
+var ownershipScratchPool sync.Pool
 
 func (s *ownershipScratch) release() {
 	s.view = OwnershipRequestView{}

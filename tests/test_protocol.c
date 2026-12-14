@@ -3793,12 +3793,12 @@ static void own_check_round_trip(const char *name,
           view.consumer_name.ptr[view.consumer_name.len] == '\0' &&
           view.item_count == req->item_count, name);
     for (uint32_t i = 0; i < req->item_count; i++) {
-        nipc_ownership_req_item_t item;
+        nipc_ownership_req_item_view_t item;
         CHECK(nipc_ownership_req_item(&view, i, &item) == NIPC_OK &&
               own_item_eq(&item, &req->items[i]) &&
               item.unit.ptr[item.unit.len] == '\0', name);
     }
-    nipc_ownership_req_item_t past;
+    nipc_ownership_req_item_view_t past;
     CHECK(nipc_ownership_req_item(&view, view.item_count, &past) ==
           NIPC_ERR_OUT_OF_BOUNDS, name);
 }
@@ -4071,7 +4071,7 @@ static void test_ownership_req_item_guards(void) {
     nipc_ownership_req_view_t view;
     CHECK(nipc_ownership_req_decode(buf, n, &view) == NIPC_OK,
           "ownership decode for item guards");
-    nipc_ownership_req_item_t item;
+    nipc_ownership_req_item_view_t item;
     CHECK(nipc_ownership_req_item(&view, 0, NULL) == NIPC_ERR_BAD_LAYOUT,
           "ownership item without output");
     CHECK(nipc_ownership_req_item(NULL, 0, &item) == NIPC_ERR_BAD_LAYOUT,
@@ -4321,7 +4321,7 @@ static bool own_answer_all(void *user, const nipc_ownership_req_view_t *req,
     (void)user;
     nipc_ownership_builder_set_header(b, 42, 30000, 5000);
     for (uint32_t i = 0; i < req->item_count; i++) {
-        nipc_ownership_req_item_t item;
+        nipc_ownership_req_item_view_t item;
         if (nipc_ownership_req_item(req, i, &item) != NIPC_OK)
             return false;
         uint16_t status = item.intent == NIPC_OWNERSHIP_INTENT_RELEASE
@@ -4427,6 +4427,10 @@ static void test_ownership_status_matches_intent(void) {
             ok = 0;
     }
     CHECK(ok, "ownership status matches intent");
+    CHECK(!nipc_ownership_status_matches_intent(UINT16_MAX, NIPC_OWNERSHIP_STATUS_OWNED),
+          "ownership rejects unknown intent");
+    CHECK(!nipc_ownership_status_matches_intent(NIPC_OWNERSHIP_INTENT_RENEW, UINT16_MAX),
+          "ownership rejects unknown status");
 }
 
 /* ================================================================== */

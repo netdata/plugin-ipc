@@ -6,6 +6,13 @@ import (
 	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
 )
 
+// The ownership item directory is inside one message. Check the outer
+// header before a batch can be split or a reply used.
+func validOwnershipEnvelope(hdr protocol.Header, size int) bool {
+	return hdr.Flags == 0 && hdr.ItemCount == 1 && uint64(hdr.PayloadLen) == uint64(size) &&
+		(hdr.Kind != protocol.KindRequest || hdr.TransportStatus == protocol.StatusOK)
+}
+
 // CollectionOwnershipHandler serves a single COLLECTION_OWNERSHIP service
 // kind. The request borrows the receive buffer and the builder writes into
 // the response buffer; both are valid only during the call, so copy what
@@ -23,11 +30,12 @@ func (c *Client) CallCollectionOwnershipWithTimeout(req *protocol.OwnershipReque
 	if err := c.validateMethod(protocol.MethodCollectionOwnership); err != nil {
 		return nil, err
 	}
+	deadline := c.newCallDeadline(timeoutMs)
 	reqSize, err := protocol.OwnershipRequestSize(req)
 	if err != nil {
 		return nil, err
 	}
-	if err := c.ensureReadyForLogicalLookup(); err != nil {
+	if err := c.ensureReadyForCall(); err != nil {
 		return nil, err
 	}
 	// One request is never split: a request above the configured limit
@@ -43,18 +51,12 @@ func (c *Client) CallCollectionOwnershipWithTimeout(req *protocol.OwnershipReque
 
 	// The session send does not check the negotiated request limit, so the
 	// request must fit the session before it is sent.
-	deadline := c.newLookupDeadline(timeoutMs)
 	if err := c.ensureLookupRequestCapacity(reqLen, deadline); err != nil {
 		return nil, err
 	}
-	remainingTimeout, err := c.lookupRemainingTimeout(deadline)
-	if err != nil {
-		return nil, err
-	}
-
 	var payload []byte
-	if err := c.callWithRetry(remainingTimeout, func() error {
-		_, callPayload, rerr := c.doRawCallWithTimeout(protocol.MethodCollectionOwnership, reqBuf[:reqLen], remainingTimeout)
+	if err := c.callWithRetryUntil(deadline, func() error {
+		_, callPayload, rerr := c.doRawCall(protocol.MethodCollectionOwnership, reqBuf[:reqLen])
 		if rerr != nil {
 			return rerr
 		}

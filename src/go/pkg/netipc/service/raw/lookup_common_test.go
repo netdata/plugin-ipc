@@ -229,7 +229,7 @@ func TestLookupSyntheticOverflowSizingGuards(t *testing.T) {
 func TestLookupDeadlineAndTimeoutHelpers(t *testing.T) {
 	client := &Client{abortCh: make(chan struct{})}
 	client.SetCallTimeout(5)
-	deadline := client.newLookupDeadline(1)
+	deadline := client.newCallDeadline(1)
 	if remaining, err := client.lookupRemainingTimeout(deadline); err != nil || remaining == 0 {
 		t.Fatalf("lookupRemainingTimeout active = %d/%v", remaining, err)
 	}
@@ -360,7 +360,7 @@ func TestLookupClientCapacityAndWaitHelpers(t *testing.T) {
 
 func TestLookupReadyAndCapacityGuards(t *testing.T) {
 	client := &Client{abortCh: make(chan struct{})}
-	if err := client.ensureReadyForLogicalLookup(); !errors.Is(err, protocol.ErrNotReady) {
+	if err := client.ensureReadyForCall(); !errors.Is(err, protocol.ErrNotReady) {
 		t.Fatalf("not-ready logical lookup error = %v", err)
 	}
 	if client.errorCount != 1 {
@@ -369,7 +369,7 @@ func TestLookupReadyAndCapacityGuards(t *testing.T) {
 
 	client.state = StateReady
 	client.Abort()
-	if err := client.ensureReadyForLogicalLookup(); !errors.Is(err, protocol.ErrAborted) {
+	if err := client.ensureReadyForCall(); !errors.Is(err, protocol.ErrAborted) {
 		t.Fatalf("aborted logical lookup error = %v", err)
 	}
 	if client.state != StateBroken {

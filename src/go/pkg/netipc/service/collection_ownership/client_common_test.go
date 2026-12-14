@@ -31,7 +31,7 @@ func ownershipTestConfig() ClientConfig {
 func ownershipServerConfig() ServerConfig {
 	config := ServerConfig(ownershipTestConfig())
 	config.MaxRequestPayloadBytes = 64 * 1024
-	config.MaxResponsePayloadBytes = 64 * 1024
+	config.MaxResponsePayloadBytes = 0 // Start at the default and allow response growth.
 	return config
 }
 
@@ -146,6 +146,7 @@ func TestCollectionOwnershipCall(t *testing.T) {
 
 	for name, req := range tests {
 		t.Run(name, func(t *testing.T) {
+			before := client.Status().ReconnectCount
 			view, err := client.CallWithTimeout(req, 5000)
 			if err != nil {
 				t.Fatalf("call: %v", err)
@@ -161,11 +162,38 @@ func TestCollectionOwnershipCall(t *testing.T) {
 				}
 				got = append(got, status)
 			}
+			if len(req.Items) == 200 && client.Status().ReconnectCount != before+1 {
+				t.Fatalf("expected one response resize, got %+v", client.Status())
+			}
 			want := wantStatuses(req)
 			if fmt.Sprint(got) != fmt.Sprint(want) {
 				t.Fatalf("statuses = %v, want %v", got, want)
 			}
 		})
+	}
+}
+
+func TestCollectionOwnershipEighthOverflowRetry(t *testing.T) {
+	const capacity = 2 << 20
+	srv := startServer(t, func(runDir, service string) *Server {
+		cfg := ownershipServerConfig()
+		cfg.MaxRequestPayloadBytes = capacity
+		return NewServer(runDir, service, cfg, Handler{Handle: answerOwned})
+	})
+	cfg := ownershipTestConfig()
+	cfg.MaxRequestPayloadBytes = capacity
+	client := NewClient(srv.runDir, srv.service, cfg)
+	defer client.Close()
+	client.Refresh()
+
+	// 131104 bytes first fit after eight doublings from 1024 to 262144.
+	req := ownershipRequest(16384)
+	view, err := client.Call(req)
+	if err != nil {
+		t.Fatalf("eighth retry: %v, status %+v", err, client.Status())
+	}
+	if view.ItemCount != 16384 || client.Status().ReconnectCount != 8 {
+		t.Fatalf("items %d, status %+v", view.ItemCount, client.Status())
 	}
 }
 

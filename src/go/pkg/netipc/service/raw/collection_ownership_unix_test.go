@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/transport/posix"
 )
 
 func testOwnershipHandler(req *protocol.OwnershipRequestView, builder *protocol.OwnershipBuilder) bool {
@@ -64,6 +65,27 @@ func TestCollectionOwnershipCall(t *testing.T) {
 	}
 	if len(got) != 2 || got[0] != protocol.OwnershipStatusStandby || got[1] != protocol.OwnershipStatusReleased {
 		t.Fatalf("statuses = %v", got)
+	}
+}
+
+func TestCollectionOwnershipExpiredDeadline(t *testing.T) {
+	svc := "go_svc_ownership_expired"
+	ts := startLookupTestServer(svc, protocol.MethodCollectionOwnership, CollectionOwnershipDispatch(testOwnershipHandler))
+	defer ts.stop()
+
+	client := NewCollectionOwnershipClient(testRunDir, svc, testClientConfig())
+	defer client.Close()
+	client.Refresh()
+	if !client.Ready() {
+		t.Fatal("client not ready")
+	}
+	// The budget was spent preparing the request. Retrying must not reset it.
+	err := client.callWithRetryUntil(-1, func() error {
+		_, _, err := client.doRawCall(protocol.MethodCollectionOwnership, nil)
+		return err
+	})
+	if !errors.Is(err, protocol.ErrTimeout) || client.state != StateBroken || client.reconnectCount != 0 {
+		t.Fatalf("error %v, state %v, reconnects %d", err, client.state, client.reconnectCount)
 	}
 }
 
@@ -213,6 +235,35 @@ func TestCollectionOwnershipCallRejectsProviderBugs(t *testing.T) {
 			client.Refresh()
 			if _, err := client.CallCollectionOwnership(testOwnershipRequest()); !errors.Is(err, tc.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestCollectionOwnershipRejectsResponseEnvelope(t *testing.T) {
+	for name, hdr := range map[string]protocol.Header{
+		"batch":       {Flags: protocol.FlagBatch, ItemCount: 1},
+		"wrong count": {ItemCount: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc := uniqueUnixService("go_own_env")
+			srv := startRawPosixSessionServer(t, svc, testServerConfig(),
+				func(session *posix.Session, request protocol.Header, payload []byte) error {
+					var buf [128]byte
+					n, err := protocol.DispatchCollectionOwnership(payload, buf[:], testOwnershipHandler)
+					if err != nil {
+						return err
+					}
+					hdr.Kind, hdr.Code, hdr.MessageID = protocol.KindResponse, request.Code, request.MessageID
+					return session.Send(&hdr, buf[:n])
+				})
+			client := NewCollectionOwnershipClient(testRunDir, svc, testClientConfig())
+			defer client.Close()
+			refreshUnixClientReady(t, client)
+			_, err := client.CallCollectionOwnership(testOwnershipRequest())
+			srv.wait(t)
+			if !errors.Is(err, protocol.ErrBadLayout) {
+				t.Fatalf("response envelope: got %v, want ErrBadLayout", err)
 			}
 		})
 	}

@@ -50,13 +50,11 @@ fn server_config() -> ServerConfig {
         preferred_profiles: PROFILE_BASELINE,
         max_request_payload_bytes: 64 * 1024,
         max_request_batch_items: 1,
-        max_response_payload_bytes: 64 * 1024,
+        max_response_payload_bytes: 0, // Start at the default and allow growth.
         auth_token: AUTH_TOKEN,
     }
 }
 
-/// The initial response capacity is 1024 bytes, below the answer to a large
-/// request, so such a call exercises the shared response overflow recovery.
 fn client_config() -> ClientConfig {
     ClientConfig {
         supported_profiles: PROFILE_BASELINE,
@@ -241,7 +239,29 @@ fn test_collection_ownership_round_trip_unix() {
         let header = (view.provider_instance, view.lease_ms, view.renew_ms);
         assert_eq!(header, (PROVIDER_INSTANCE, LEASE_MS, RENEW_MS), "{count}");
         assert_eq!(statuses(&view), want_statuses(&items), "{count} items");
+        assert_eq!(client.status().reconnect_count, u32::from(count == 200));
     }
+}
+
+#[test]
+fn test_collection_ownership_eighth_overflow_retry() {
+    let service = unique_service("ownership_retry_limit");
+    ensure_run_dir();
+    let mut config = server_config();
+    config.max_request_payload_bytes = 2 << 20;
+    let server = ManagedServer::new(TEST_RUN_DIR, &service, config, handler(answer_owned));
+    let _server = server.inner.spawn_for_test();
+    let mut config = client_config();
+    config.max_request_payload_bytes = 2 << 20;
+    let mut client = CollectionOwnershipClient::new(TEST_RUN_DIR, &service, config);
+    client.refresh();
+
+    // A 131104-byte reply first fits after eight doublings from 1024.
+    let strings = RequestStrings::new(16384);
+    let items = strings.items();
+    let view = client.call(&request(&items)).expect("eighth retry");
+    assert_eq!(statuses(&view), want_statuses(&items));
+    assert_eq!(client.status().reconnect_count, 8);
 }
 
 #[test]

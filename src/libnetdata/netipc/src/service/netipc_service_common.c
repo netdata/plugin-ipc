@@ -387,6 +387,9 @@ nipc_error_t nipc_service_common_do_raw_call(
     return NIPC_ERR_BAD_LAYOUT;
   if (resp_hdr.message_id != hdr.message_id)
     return NIPC_ERR_BAD_LAYOUT;
+  if (method_code == NIPC_METHOD_COLLECTION_OWNERSHIP &&
+      !nipc_ownership_envelope_valid(&resp_hdr, *response_len_out))
+    return NIPC_ERR_BAD_LAYOUT;
   return nipc_service_common_response_status_to_error(ctx, &resp_hdr);
 }
 
@@ -454,6 +457,11 @@ nipc_error_t nipc_service_common_call_with_retry(
     }
 
     call_mark_broken(ctx, ops);
+    if (overflow_retries >= 8) {
+      ctx->error_count++;
+      return err;
+    }
+    overflow_retries++;
     if (!ops->reconnect_for_call(ctx)) {
       ctx->error_count++;
       return call_reconnect_failure(ctx, err);
@@ -464,12 +472,6 @@ nipc_error_t nipc_service_common_call_with_retry(
         ctx->session.max_response_payload_bytes <= prev_resp &&
         ctx->transport_config.max_request_payload_bytes <= prev_cfg_req &&
         ctx->transport_config.max_response_payload_bytes <= prev_cfg_resp) {
-      call_mark_broken(ctx, ops);
-      ctx->error_count++;
-      return err;
-    }
-
-    if (++overflow_retries >= 8) {
       call_mark_broken(ctx, ops);
       ctx->error_count++;
       return err;
@@ -493,10 +495,11 @@ nipc_error_t nipc_service_common_client_ensure_request_capacity(
     return NIPC_ERR_OVERFLOW;
 
   uint32_t required = (uint32_t)required_payload_bytes;
+  if (ctx->transport_config.max_request_payload_bytes != 0 &&
+      ctx->transport_config.max_request_payload_bytes < required)
+    return NIPC_ERR_OVERFLOW;
   if (ctx->session.max_request_payload_bytes >= required)
     return NIPC_OK;
-  if (ctx->transport_config.max_request_payload_bytes < required)
-    return NIPC_ERR_OVERFLOW;
 
   nipc_service_common_client_begin_op(ctx, timeout_ms);
   uint32_t prev_req = ctx->session.max_request_payload_bytes;
@@ -626,7 +629,8 @@ void nipc_service_common_prepare_response_header(
   resp_hdr->kind = NIPC_KIND_RESPONSE;
   resp_hdr->code = request_hdr->code;
   resp_hdr->message_id = request_hdr->message_id;
-  if ((request_hdr->flags & NIPC_FLAG_BATCH) && request_hdr->item_count >= 1) {
+  if (request_hdr->code != NIPC_METHOD_COLLECTION_OWNERSHIP &&
+      (request_hdr->flags & NIPC_FLAG_BATCH) && request_hdr->item_count >= 1) {
     resp_hdr->item_count = request_hdr->item_count;
     resp_hdr->flags = NIPC_FLAG_BATCH;
   } else {

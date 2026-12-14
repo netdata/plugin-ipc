@@ -1,7 +1,7 @@
 //! L2 collection-ownership service facade.
 //!
-//! One public call is exactly one request and one response: requests are
-//! never split, and callers spread their units across calls.
+//! Each call sends one logical request. It can resend on reconnect but
+//! never splits the request. Callers spread their units across calls.
 
 use super::raw;
 use crate::protocol::{
@@ -22,7 +22,9 @@ use crate::transport::windows::{
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-pub use raw::{ClientAbortHandle, ClientState, ClientStatus, CollectionOwnershipHandler};
+pub use raw::{
+    ClientAbortHandle, ClientState, ClientStatus, CollectionOwnershipHandler, StopHandle,
+};
 
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
@@ -137,8 +139,8 @@ impl CollectionOwnershipClient {
         self.inner.clear_abort();
     }
 
-    /// Sends one request. The returned view is valid until the next call on
-    /// this client.
+    /// May resend the whole request on reconnect. Copy any data you need
+    /// from the returned view before the next call on this client.
     pub fn call(
         &mut self,
         req: &OwnershipRequest<'_>,
@@ -204,6 +206,11 @@ impl ManagedServer {
         self.inner.run()
     }
 
+    /// Obtain before moving the server to the thread that calls run().
+    pub fn stop_handle(&self) -> StopHandle {
+        self.inner.stop_handle()
+    }
+
     pub fn stop(&self) {
         self.inner.stop();
     }
@@ -213,6 +220,7 @@ impl ManagedServer {
         self.inner.listening_signal()
     }
 
+    /// For diagnostics. Use stop_handle() to wake a blocked listener.
     pub fn running_flag(&self) -> Arc<AtomicBool> {
         self.inner.running_flag()
     }
@@ -224,6 +232,27 @@ mod tests {
     use crate::protocol::PROFILE_SHM_FUTEX;
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
+
+    #[test]
+    fn stop_running_ownership_server() {
+        #[cfg(windows)]
+        let dir = std::env::temp_dir();
+        let name = format!("ownership_stop_{}", std::process::id());
+        #[cfg(unix)]
+        let dir = std::path::PathBuf::from("/tmp");
+        let dir = dir.to_str().unwrap();
+        #[cfg(unix)]
+        crate::test_locks::track(dir, &name);
+        let mut server =
+            ManagedServer::new(dir, &name, ServerConfig::default(), Handler::default());
+        let stop = server.stop_handle();
+        let listening = server.listening_signal();
+        let thread = std::thread::spawn(move || server.run());
+        let started = listening.wait(std::time::Duration::from_secs(10));
+        stop.stop();
+        assert_eq!(thread.join().unwrap(), Ok(()));
+        assert!(started);
+    }
 
     #[test]
     fn client_config_maps_to_transport() {

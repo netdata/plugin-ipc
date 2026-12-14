@@ -110,7 +110,9 @@ pub(super) fn handle_session_win_threaded(
 
         let is_batch = (hdr.flags & FLAG_BATCH) != 0 && hdr.item_count >= 1;
         let response_len;
-        let dispatch_result = if !is_batch {
+        let dispatch_result = if !super::collection_ownership::valid_envelope(&hdr, payload.len()) {
+            Err(DispatchError::BadEnvelope)
+        } else if !is_batch {
             dispatch_single_internal(
                 expected_method_code,
                 handler.as_ref(),
@@ -232,7 +234,7 @@ pub(super) fn handle_session_win_threaded(
             if shm_ctx.send(msg).is_err() {
                 break;
             }
-            if resp_hdr.transport_status == STATUS_LIMIT_EXCEEDED {
+            if dispatch_result.is_err() {
                 break;
             }
             continue;
@@ -244,7 +246,7 @@ pub(super) fn handle_session_win_threaded(
         {
             break;
         }
-        if resp_hdr.transport_status == STATUS_LIMIT_EXCEEDED {
+        if dispatch_result.is_err() {
             break;
         }
     }

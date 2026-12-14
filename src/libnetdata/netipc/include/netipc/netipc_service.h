@@ -289,7 +289,7 @@ nipc_error_t nipc_client_call_apps_lookup_timeout(
     nipc_apps_lookup_resp_view_t *view_out, uint32_t timeout_ms);
 
 /*
- * Typed collection-ownership call: one request and one response, never
+ * Typed collection-ownership call: one logical request and response, never
  * split. A request larger than the configured request payload limit fails
  * with NIPC_ERR_OVERFLOW before anything is sent and the client stays
  * connected; callers split their units across calls. The response must

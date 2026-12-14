@@ -15,7 +15,8 @@ static nipc_error_t collection_ownership_dispatch(
     size_t response_buf_size, size_t *response_len_out) {
   nipc_collection_ownership_service_handler_t *service_handler =
       (nipc_collection_ownership_service_handler_t *)user;
-  (void)request_hdr;
+  if (!nipc_ownership_envelope_valid(request_hdr, request_len))
+    return NIPC_ERR_BAD_LAYOUT;
 
   if (!service_handler->handle)
     return NIPC_ERR_HANDLER_FAILED;
@@ -68,9 +69,15 @@ static nipc_error_t collection_ownership_deadline_remaining(
 
 static nipc_error_t collection_ownership_remaining_timeout(
     nipc_client_ctx_t *ctx, uint64_t deadline_ms, uint32_t *timeout_out) {
-  if (nipc_service_common_client_abort_requested(ctx))
-    return NIPC_ERR_ABORTED;
-  return collection_ownership_deadline_remaining(deadline_ms, timeout_out);
+  nipc_error_t err = nipc_service_common_client_abort_requested(ctx)
+                         ? NIPC_ERR_ABORTED
+                         : collection_ownership_deadline_remaining(deadline_ms, timeout_out);
+  if (err != NIPC_OK && ctx->state == NIPC_CLIENT_READY) {
+    nipc_service_platform_client_ops()->disconnect(ctx);
+    ctx->state = NIPC_CLIENT_BROKEN;
+    ctx->error_count++;
+  }
+  return err;
 }
 
 nipc_error_t nipc_collection_ownership_remaining_timeout_for_tests(
@@ -119,7 +126,7 @@ collection_ownership_call(nipc_client_ctx_t *ctx,
    * sent, and the client stays connected. A pending abort ends the call
    * and the session here, as in every Level 2 call. */
   uint32_t timeout_ms;
-  err = collection_ownership_deadline_remaining(deadline_ms, &timeout_ms);
+  err = collection_ownership_remaining_timeout(ctx, deadline_ms, &timeout_ms);
   if (err != NIPC_OK)
     return err;
   err = nipc_service_platform_ensure_request_capacity(ctx, request_len,
@@ -189,9 +196,6 @@ nipc_error_t nipc_server_init_collection_ownership(
   if (typed_cfg.max_request_payload_bytes == 0)
     typed_cfg.max_request_payload_bytes =
         nipc_service_common_request_payload_default();
-  if (typed_cfg.max_response_payload_bytes == 0)
-    typed_cfg.max_response_payload_bytes =
-        nipc_service_common_response_payload_default();
 
   nipc_error_t err = nipc_service_platform_server_init_raw(
       server, run_dir, service_name, &typed_cfg, worker_count,
@@ -200,6 +204,11 @@ nipc_error_t nipc_server_init_collection_ownership(
   if (err != NIPC_OK)
     return err;
 
+  /* Let the raw server derive its growth ceiling from the original zero
+   * before applying the C service's larger starting budget. */
+  if (typed_cfg.max_response_payload_bytes == 0)
+    server->learned_response_payload_bytes =
+        nipc_service_common_response_payload_default();
   server->typed_handler.collection_ownership = *service_handler;
   return NIPC_OK;
 }

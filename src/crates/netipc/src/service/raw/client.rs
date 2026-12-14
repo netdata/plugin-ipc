@@ -243,7 +243,7 @@ impl RawClient {
         CLIENT_CALL_TIMEOUT_DEFAULT_MS
     }
 
-    pub(super) fn lookup_deadline(&self, timeout_ms: u32) -> Result<Instant, NipcError> {
+    pub(super) fn call_deadline(&self, timeout_ms: u32) -> Result<Instant, NipcError> {
         Instant::now()
             .checked_add(Duration::from_millis(
                 self.resolved_call_timeout(timeout_ms) as u64,
@@ -274,7 +274,7 @@ impl RawClient {
         self.max_logical_lookup_response_bytes = config.max_response_bytes;
     }
 
-    pub(super) fn ensure_ready_for_logical_lookup(&mut self) -> Result<(), NipcError> {
+    pub(super) fn ensure_ready_for_call(&mut self) -> Result<(), NipcError> {
         if self.state != ClientState::Ready {
             self.error_count += 1;
             return Err(NipcError::NotReady);

@@ -24,10 +24,12 @@ specification is wrong.
 - method code: `6` (`NIPC_METHOD_COLLECTION_OWNERSHIP`)
 - outer envelope: one non-batch request and one non-batch response
 
-One typed call is one request and one response. The method-internal item
-directory is not a Level 1 batch directory. A consumer with more units
-than fit in its configured request payload sends several calls; every item
-is independent, so no stitching rules apply.
+One typed call is one logical request and one response. Each attempt uses
+outer flags zero and outer item count one, even for a zero-unit probe.
+The receiver validates the envelope before dispatching any items or using
+the response. The item directory belongs to this method. A consumer with
+more units than fit in its request payload sends several calls. Each call
+stands alone.
 
 ## Shared Constants
 
@@ -142,9 +144,10 @@ Field meanings:
 - `consumer_name`: a readable name of the consumer (for example the plugin
   name), for diagnostics.
 - `group`: the coordination group the unit belongs to. Empty means the
-  provider's only group: it shares leases with that group's explicit name.
-  A provider that does not have exactly one group answers `NO_GROUP` to an
-  empty group.
+  provider's only group. The empty and explicit names select the same
+  ownership decision but keep separate leases. Once configuration is
+  known, a provider without exactly one group answers `NO_GROUP` to a
+  `RENEW` with an empty group.
 - `unit`: the ownership unit identifier, `<type>:<value>`. The provider
   treats it as an opaque key and does not interpret `<value>`. The
   provider may reject identifiers whose `<type>` it does not accept.
@@ -212,16 +215,18 @@ Field meanings:
 
 Leases:
 
-- The provider keeps one lease per `consumer_id` and unit within a group.
-  A `RENEW` item starts the lease or extends it to `lease_ms` from the time
-  the provider handles the request. A `RELEASE` item ends it.
-- The provider applies the items of a request in request order, so a later
-  item for the same unit wins.
+- The lease key is the tuple of `consumer_id`, the exact `group` bytes in
+  the request and `unit`. For example, releasing the empty-group lease
+  leaves a lease for the same consumer and unit under the explicit name
+  intact. Both contribute to the resolved group's ownership of that unit.
+- A `RENEW` starts or extends the lease to `lease_ms` from the time the
+  provider handles it. A `RELEASE` ends it. The provider applies items in
+  request order, so the last item for the same lease key wins.
 - A unit is held by this host while any consumer's lease for it is alive.
   When no lease is alive, the provider stops claiming the unit for this
   host.
-- The provider answers every consumer of a host with the same status for
-  the same unit at the same time.
+- The provider makes one ownership decision for all consumers on this
+  host for a given resolved group and unit at the same time.
 
 Status rules:
 
@@ -234,17 +239,18 @@ Status rules:
   configuration may still be loading.
 - The label and the node identifier are descriptive and last writer wins.
 
-Idempotency under at-least-once delivery:
+Retries and at-least-once delivery
 
-- Level 2 calls may deliver a request more than once. Every item states
-  the consumer's full current state for that unit, so a duplicate handled
-  before the consumer's next request has no further effect.
-- A stale duplicate is not harmless: a duplicated `RENEW` that the provider
-  handles after a later `RELEASE` starts the lease again. That lease ends
-  after `lease_ms` without renewal, so a stale duplicate extends a lease by
-  at most `lease_ms`.
-- A response reflects the provider's state when it handled the request.
-  The next renewal corrects a stale answer.
+- Level 2 may resend the whole request. Duplicate renewals update the
+  expiry time on each delivery. Duplicate releases of an absent lease
+  still return `RELEASED`.
+- Leases have no sequence number. Processing order across sessions is
+  unspecified. A delayed `RENEW` processed after a `RELEASE` can start the
+  lease again. Without another renewal it expires `lease_ms` after that
+  delayed delivery. A delayed `RELEASE` can also end a newer lease.
+- The response describes the state when the provider handled the request.
+  Consumers that still hold the unit renew periodically. The next accepted
+  renewal reestablishes a released lease.
 
 What a consumer does with an answer, when the provider is unreachable, and
 which timing values a provider uses are policy of the deployment that uses
@@ -252,8 +258,8 @@ this service, not part of the wire contract.
 
 ## Decoder Validation
 
-The request decoder must reject everything listed under "Request
-validation". The response decoder must reject:
+The request decoder must reject violations of the request validation
+rules above. The response decoder must reject:
 
 - truncated headers or items
 - unknown layout versions
@@ -274,10 +280,10 @@ The wire decoder validates structure. The typed client must also verify:
 
 A mismatch is a provider bug and the typed client must fail the call.
 
-The typed client sends one request per call and does not split it. A
-request larger than the client's configured request payload limit fails
-with an overflow error before anything is sent, and the client stays
-connected; callers split their units across calls. A response larger than
+The typed client retries the whole request and never splits it. A request
+above the configured request payload limit fails with an overflow error
+before anything is sent. The client stays connected and the caller can
+split the units across several calls. A response larger than
 the negotiated response capacity is handled by the shared Level 2 overflow
 recovery.
 

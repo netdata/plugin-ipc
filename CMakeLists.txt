@@ -296,12 +296,14 @@ if(GO_EXECUTABLE AND NETIPC_EXTENDED_TESTS)
         FuzzDecodeCgroupsLookupResponse
         FuzzDecodeAppsLookupRequest
         FuzzDecodeAppsLookupResponse
+        FuzzDecodeOwnershipRequest
+        FuzzDecodeOwnershipResponse
         FuzzBatchDirDecode
         FuzzBatchItemGet
     )
         add_test(NAME go_${FUZZ_TARGET}
             COMMAND ${CMAKE_COMMAND} -E env CGO_ENABLED=0
-                ${GO_EXECUTABLE} test -fuzz=^${FUZZ_TARGET}$ -fuzztime=20s
+                ${GO_EXECUTABLE} test -tags netipc_extended -fuzz=^${FUZZ_TARGET}$ -fuzztime=20s
                 ./pkg/netipc/protocol/
             WORKING_DIRECTORY "${NETIPC_GO_PKG_DIR}"
         )
@@ -535,7 +537,7 @@ if(CARGO_EXECUTABLE)
         add_test(NAME test_service_typed_rust
             COMMAND ${CARGO_EXECUTABLE} test --
                 service::apps_lookup:: service::cgroups_lookup::
-                service::cgroups_snapshot::
+                service::cgroups_snapshot:: service::collection_ownership::
             WORKING_DIRECTORY "${NETIPC_RUST_CRATE_DIR}"
         )
         set_tests_properties(test_service_typed_rust PROPERTIES
@@ -614,6 +616,18 @@ if(GO_EXECUTABLE AND NOT NETIPC_WINDOWS_RUNTIME)
         WORKING_DIRECTORY "${NETIPC_GO_PKG_DIR}"
     )
     set_tests_properties(test_service_go PROPERTIES
+        TIMEOUT 180
+        RESOURCE_LOCK go_service_tests
+    )
+
+    add_test(NAME test_ownership_go
+        COMMAND ${CMAKE_COMMAND} -E env CGO_ENABLED=0
+            ${GO_EXECUTABLE} test -count=1 -timeout=120s
+            -run "Ownership|TerminalDispatch|CapsOverflowGrowthRetries"
+            ./pkg/netipc/service/collection_ownership/ ./pkg/netipc/service/raw/
+        WORKING_DIRECTORY "${NETIPC_GO_PKG_DIR}"
+    )
+    set_tests_properties(test_ownership_go PROPERTIES
         TIMEOUT 180
         RESOURCE_LOCK go_service_tests
     )

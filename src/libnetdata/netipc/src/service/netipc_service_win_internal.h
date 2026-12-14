@@ -34,7 +34,6 @@ enum {
     NIPC_WIN_SERVICE_TEST_FAULT_CACHE_ITEM_PATH_MALLOC_INTERNAL,
 };
 
-const nipc_service_common_client_ops_t *nipc_service_win_client_ops(void);
 void nipc_service_win_client_disconnect(nipc_client_ctx_t *ctx);
 
 /* Zero-wait probe of a session pipe. WinSHM sessions keep the pipe open for

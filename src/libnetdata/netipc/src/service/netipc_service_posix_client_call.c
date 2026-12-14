@@ -205,12 +205,12 @@ nipc_error_t nipc_service_platform_call_with_retry(
     uint32_t timeout_ms)
 {
     return nipc_service_common_call_with_retry(
-        ctx, attempt, state, timeout_ms, nipc_service_posix_client_ops());
+        ctx, attempt, state, timeout_ms, nipc_service_platform_client_ops());
 }
 
 nipc_error_t nipc_service_platform_ensure_request_capacity(
     nipc_client_ctx_t *ctx, size_t required_payload_bytes, uint32_t timeout_ms)
 {
     return nipc_service_common_client_ensure_request_capacity(
-        ctx, required_payload_bytes, timeout_ms, nipc_service_posix_client_ops());
+        ctx, required_payload_bytes, timeout_ms, nipc_service_platform_client_ops());
 }

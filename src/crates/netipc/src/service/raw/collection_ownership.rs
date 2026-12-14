@@ -6,6 +6,17 @@ use crate::protocol::{
 };
 use std::sync::Arc;
 
+// Validate the outer envelope before splitting a batch or accepting a reply.
+// An ownership request has its own directory inside one message.
+pub(super) fn valid_envelope(header: &protocol::Header, size: usize) -> bool {
+    header.code != METHOD_COLLECTION_OWNERSHIP
+        || (header.flags == 0
+            && header.item_count == 1
+            && header.payload_len as usize == size
+            && (header.kind != protocol::KIND_REQUEST
+                || header.transport_status == protocol::STATUS_OK))
+}
+
 /// Serves a single COLLECTION_OWNERSHIP service kind. The request borrows the
 /// receive buffer and the builder writes into the response buffer; both are
 /// valid only during the call, so copy what you keep.
@@ -45,8 +56,9 @@ impl RawClient {
         timeout_ms: u32,
     ) -> Result<OwnershipResponseView<'_>, NipcError> {
         self.validate_method(METHOD_COLLECTION_OWNERSHIP)?;
+        let deadline = self.call_deadline(timeout_ms)?;
         let req_size = protocol::ownership_request_size(req)?;
-        self.ensure_ready_for_logical_lookup()?;
+        self.ensure_ready_for_call()?;
         // One request is never split: a request above the configured limit
         // fails with `Overflow` before the client keeps a buffer for it.
         if req_size > self.max_request_payload_bytes() as usize {
@@ -59,16 +71,14 @@ impl RawClient {
 
         // The session send does not check the negotiated request limit, so
         // the request must fit the session before it is sent.
-        let deadline = self.lookup_deadline(timeout_ms)?;
         if !self.ensure_lookup_request_capacity(req_len, deadline)? {
             return Err(NipcError::Overflow);
         }
-        let remaining_timeout = self.lookup_remaining_timeout(deadline)?;
-        let response = self.raw_call_with_retry_timeout(
+        let response = self.raw_call_with_retry_until(
             METHOD_COLLECTION_OWNERSHIP,
             req_len,
             RawCallKind::single(),
-            remaining_timeout,
+            deadline,
         )?;
 
         let view = OwnershipResponseView::decode(self.response_payload(response)?)?;

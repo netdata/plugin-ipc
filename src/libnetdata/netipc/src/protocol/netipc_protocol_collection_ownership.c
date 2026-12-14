@@ -107,7 +107,9 @@ static bool ownership_header_values_valid(uint64_t provider_instance,
 bool nipc_ownership_status_matches_intent(uint16_t intent, uint16_t status) {
   if (intent == NIPC_OWNERSHIP_INTENT_RELEASE)
     return status == NIPC_OWNERSHIP_STATUS_RELEASED;
-  return status != NIPC_OWNERSHIP_STATUS_RELEASED;
+  return intent == NIPC_OWNERSHIP_INTENT_RENEW &&
+         ownership_status_valid(status) &&
+         status != NIPC_OWNERSHIP_STATUS_RELEASED;
 }
 
 static bool ownership_bytes_zero(const uint8_t *p, size_t len) {
@@ -285,7 +287,7 @@ nipc_error_t nipc_ownership_req_encode(const nipc_ownership_req_t *req,
 
 static nipc_error_t ownership_item_decode(const uint8_t *item,
                                           uint32_t item_len,
-                                          nipc_ownership_req_item_t *out) {
+                                          nipc_ownership_req_item_view_t *out) {
   if (item_len < NIPC_OWNERSHIP_REQ_ITEM_HDR_SIZE)
     return NIPC_ERR_TRUNCATED;
 
@@ -451,7 +453,7 @@ static nipc_error_t ownership_req_item_bytes(const nipc_ownership_req_view_t *vi
 
 nipc_error_t nipc_ownership_req_item(const nipc_ownership_req_view_t *view,
                                      uint32_t index,
-                                     nipc_ownership_req_item_t *out) {
+                                     nipc_ownership_req_item_view_t *out) {
   if (!out)
     return NIPC_ERR_BAD_LAYOUT;
 

@@ -7861,7 +7861,7 @@ static bool ownership_test_handler(void *user,
     nipc_ownership_builder_set_header(builder, OWNERSHIP_TEST_PROVIDER, 30000,
                                       5000);
     for (uint32_t i = 0; i < request->item_count; i++) {
-        nipc_ownership_req_item_t item;
+        nipc_ownership_req_item_view_t item;
         if (nipc_ownership_req_item(request, i, &item) != NIPC_OK)
             return false;
         uint16_t status = NIPC_OWNERSHIP_STATUS_RELEASED;
@@ -7970,6 +7970,95 @@ static void test_collection_ownership_call(void)
     check("ownership calls counted", status.call_count == 2 &&
           status.reconnect_count == 0);
 
+    uint32_t remaining;
+    err = nipc_collection_ownership_remaining_timeout_for_tests(&client, 0,
+                                                                &remaining);
+    nipc_client_status(&client, &status);
+    check("ownership expired preparation ends the session",
+          err == NIPC_ERR_TIMEOUT && status.state == NIPC_CLIENT_BROKEN &&
+          status.error_count == 1 && status.call_count == 2);
+
+    nipc_client_close(&client);
+    stop_lookup_server(&sctx, tid);
+    cleanup_all(svc);
+}
+
+static void test_collection_ownership_single_envelope(void)
+{
+    const char *svc = "svc_ownership_envelope";
+    cleanup_all(svc);
+    lookup_server_thread_ctx_t sctx;
+    pthread_t tid;
+    __atomic_store_n(&g_ownership_handler_calls, 0, __ATOMIC_RELAXED);
+    start_ownership_server(&sctx, svc, ownership_test_handler, &tid);
+
+    nipc_ownership_req_t req = ownership_test_request();
+    uint8_t buf[512];
+    size_t n = 0;
+    check("encode ownership request", nipc_ownership_req_encode(
+              &req, buf, sizeof(buf), &n) == NIPC_OK);
+    nipc_uds_session_t session;
+    nipc_uds_client_config_t cfg = default_transport_client_config();
+    nipc_uds_error_t err = nipc_uds_connect(TEST_RUN_DIR, svc, &cfg, &session);
+    check("connect ownership envelope client", err == NIPC_UDS_OK);
+    if (err == NIPC_UDS_OK) {
+        nipc_header_t hdr = {
+            .kind = NIPC_KIND_REQUEST, .code = NIPC_METHOD_COLLECTION_OWNERSHIP,
+            .flags = NIPC_FLAG_BATCH, .item_count = 1, .message_id = 1,
+        };
+        check("send ownership batch flag",
+              nipc_uds_send(&session, &hdr, buf, n) == NIPC_UDS_OK);
+        nipc_header_t resp = {0};
+        const void *payload = NULL;
+        size_t len = 0;
+        check("reject ownership batch flag before handler",
+              nipc_uds_receive(&session, buf, sizeof(buf), &resp, &payload, &len) ==
+                  NIPC_UDS_OK &&
+              resp.transport_status == NIPC_STATUS_BAD_ENVELOPE &&
+              resp.flags == 0 && resp.item_count == 1 && len == 0 &&
+              __atomic_load_n(&g_ownership_handler_calls, __ATOMIC_RELAXED) == 0);
+        nipc_uds_close_session(&session);
+    }
+    stop_lookup_server(&sctx, tid);
+    cleanup_all(svc);
+}
+
+static void test_collection_ownership_default_growth(void)
+{
+    const char *svc = "svc_ownership_growth";
+    cleanup_all(svc);
+    lookup_server_thread_ctx_t sctx = {0};
+    pthread_t tid;
+    sctx.config = default_service_server_config();
+    sctx.config.max_request_payload_bytes = NIPC_MAX_PAYLOAD_CAP;
+    sctx.config.max_response_payload_bytes = 0;
+    sctx.has_config = 1;
+    sctx.ownership_handler.handle = ownership_test_handler;
+    start_lookup_server(&sctx, svc, LOOKUP_SERVER_OWNERSHIP, &tid);
+
+    nipc_client_ctx_t client;
+    nipc_client_config_t cfg = default_client_config();
+    cfg.max_request_payload_bytes = NIPC_MAX_PAYLOAD_CAP;
+    nipc_client_init(&client, TEST_RUN_DIR, svc, &cfg);
+    nipc_client_refresh(&client);
+    /* 8192 statuses and the header exceed the 64 KiB starting budget. */
+    nipc_ownership_req_t req = ownership_test_request();
+    nipc_ownership_req_item_t *items = calloc(8192, sizeof(*items));
+    check("allocate ownership items", items != NULL);
+    if (items) {
+        for (size_t i = 0; i < 8192; i++)
+            items[i] = req.items[i % 2];
+        req.items = items;
+        req.item_count = 8192;
+        nipc_ownership_resp_view_t view;
+        uint16_t status;
+        check("ownership default response grows on reconnect",
+              nipc_client_call_collection_ownership(&client, &req, &view) == NIPC_OK &&
+              view.item_count == req.item_count && client.reconnect_count == 1 &&
+              nipc_ownership_resp_status(&view, 8191, &status) == NIPC_OK &&
+              status == NIPC_OWNERSHIP_STATUS_RELEASED);
+        free(items);
+    }
     nipc_client_close(&client);
     stop_lookup_server(&sctx, tid);
     cleanup_all(svc);
@@ -8312,6 +8401,8 @@ int main(void)
     test_lookup_logical_limits(); printf("\n");
     test_cgroups_lookup_rejects_mixed_generation_retry(); printf("\n");
     test_apps_lookup_rejects_mixed_generation_retry(); printf("\n");
+    test_collection_ownership_single_envelope();
+    test_collection_ownership_default_growth();
     test_collection_ownership_call(); printf("\n");
     test_collection_ownership_rejects_requests_locally(); printf("\n");
     test_collection_ownership_handler_mistakes(); printf("\n");

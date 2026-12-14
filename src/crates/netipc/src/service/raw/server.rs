@@ -179,7 +179,7 @@ impl ManagedServer {
         self.stop_handle().stop();
     }
 
-    fn stop_handle(&self) -> StopHandle {
+    pub(in crate::service) fn stop_handle(&self) -> StopHandle {
         StopHandle {
             stop_requested: self.stop_requested.clone(),
             running: self.running.clone(),
@@ -204,7 +204,7 @@ impl ManagedServer {
 
 /// What `stop()` needs, detached from the server so another thread can stop
 /// it while `run()` owns it.
-struct StopHandle {
+pub struct StopHandle {
     stop_requested: Arc<AtomicBool>,
     running: Arc<AtomicBool>,
     #[cfg(windows)]
@@ -212,7 +212,8 @@ struct StopHandle {
 }
 
 impl StopHandle {
-    fn stop(&self) {
+    /// Signal shutdown and wake a blocked listener. May be called before run.
+    pub fn stop(&self) {
         self.stop_requested.store(true, Ordering::Release);
         self.running.store(false, Ordering::Release);
 

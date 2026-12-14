@@ -62,6 +62,14 @@ typedef struct {
     (dst)->auth_token = (fields)->auth_token;                                  \
   } while (0)
 
+/* Ownership has its own item directory inside a single message. */
+static inline bool nipc_ownership_envelope_valid(const nipc_header_t *hdr,
+                                                 size_t payload_len) {
+  return hdr->flags == 0 && hdr->item_count == 1 &&
+         hdr->payload_len == payload_len &&
+         (hdr->kind != NIPC_KIND_REQUEST || hdr->transport_status == NIPC_STATUS_OK);
+}
+
 uint32_t nipc_service_common_next_power_of_2_u32(uint32_t n);
 bool nipc_service_common_header_payload_len(size_t payload_len,
                                             size_t *msg_len_out);

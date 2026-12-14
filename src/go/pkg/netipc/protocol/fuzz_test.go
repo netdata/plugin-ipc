@@ -1,6 +1,6 @@
 //go:build netipc_extended
 
-// Fuzz targets run only from tests/run-extended-fuzz.sh.
+// Fuzz targets require the extended test configuration.
 
 package protocol
 

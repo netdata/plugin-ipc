@@ -5025,7 +5025,7 @@ static bool ownership_test_handler(void *user,
     nipc_ownership_builder_set_header(builder, OWNERSHIP_TEST_PROVIDER, 30000,
                                       5000);
     for (uint32_t i = 0; i < request->item_count; i++) {
-        nipc_ownership_req_item_t item;
+        nipc_ownership_req_item_view_t item;
         if (nipc_ownership_req_item(request, i, &item) != NIPC_OK)
             return false;
         uint16_t status = NIPC_OWNERSHIP_STATUS_RELEASED;

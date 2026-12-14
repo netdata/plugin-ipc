@@ -114,6 +114,12 @@ Important current product facts:
 - `apps-lookup` enriches specific PIDs and returns joined cgroup state.
 - `collection-ownership` lets a collecting process renew and release leases
   on the units it collects and learn whether this host owns each unit.
+  Use the exact same group bytes when renewing and releasing a lease.
+  In a single group, the empty and explicit names share an ownership
+  decision but keep separate leases. Renew periodically because a delayed
+  release can arrive after a newer renewal. In Rust, get the ownership
+  server's `stop_handle()` before moving the server to the thread running
+  `run()` so another thread can stop it.
 - The repo also contains internal raw/test service helpers for `increment` and
   `string-reverse`, but those are not the production public Netdata-facing
   service contract.

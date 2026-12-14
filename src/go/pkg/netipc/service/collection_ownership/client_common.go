@@ -25,8 +25,8 @@ func (c *Client) SetCallTimeout(timeoutMs uint32) { c.inner.SetCallTimeout(timeo
 func (c *Client) Abort()                          { c.inner.Abort() }
 func (c *Client) ClearAbort()                     { c.inner.ClearAbort() }
 
-// Call sends one request. The returned view is valid until the next call
-// on this client.
+// Call may resend the whole request on reconnect. Copy any data you need
+// from the returned view before the next call on this client.
 func (c *Client) Call(req *protocol.OwnershipRequest) (*protocol.OwnershipResponseView, error) {
 	return c.CallWithTimeout(req, 0)
 }

@@ -115,7 +115,7 @@ static void init_abort_pipe(nipc_client_ctx_t *ctx)
     ctx->abort_pipe_valid = true;
 }
 
-const nipc_service_common_client_ops_t *nipc_service_posix_client_ops(void)
+const nipc_service_common_client_ops_t *nipc_service_platform_client_ops(void)
 {
     static const nipc_service_common_client_ops_t ops = {
         .disconnect = nipc_service_posix_client_disconnect,
@@ -166,7 +166,7 @@ void nipc_client_init(nipc_client_ctx_t *ctx,
 
 bool nipc_client_refresh(nipc_client_ctx_t *ctx)
 {
-    return nipc_service_common_client_refresh(ctx, nipc_service_posix_client_ops());
+    return nipc_service_common_client_refresh(ctx, nipc_service_platform_client_ops());
 }
 
 void nipc_client_status(const nipc_client_ctx_t *ctx,
