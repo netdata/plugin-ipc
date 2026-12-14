@@ -5,7 +5,7 @@
 #include "netipc/netipc_service.h"
 #include "netipc/netipc_protocol.h"
 #include "netipc/netipc_uds.h"
-#include "netipc/netipc_shm.h"
+#include "../transport/posix/netipc_shm_internal.h"
 #include "netipc_service_common.h"
 #include "netipc_service_platform.h"
 #include "netipc_service_posix_internal.h"
@@ -127,9 +127,16 @@ static nipc_error_t transport_receive(nipc_client_ctx_t *ctx,
                 break;
             if (serr == NIPC_SHM_ERR_TIMEOUT) {
                 /* Only an idle slice pays for the probe. */
-                if (nipc_service_posix_peer_disconnected(ctx->session.fd))
+                nipc_service_common_report_shm_idle_for_tests();
+                if (!nipc_service_posix_peer_disconnected(ctx->session.fd))
+                    continue;
+
+                /* The server can publish its reply before closing the session. */
+                serr = nipc_shm_try_receive_response(ctx->shm, buf, buf_size, &msg_len);
+                if (serr == NIPC_SHM_ERR_TIMEOUT)
                     return NIPC_ERR_DISCONNECTED;
-                continue;
+                if (serr == NIPC_SHM_OK)
+                    break;
             }
             if (serr == NIPC_SHM_ERR_MSG_TOO_LARGE)
                 return NIPC_ERR_OVERFLOW;

@@ -10,7 +10,7 @@
 
 #if defined(_WIN32) || defined(__MSYS__)
 
-#include "netipc/netipc_win_shm.h"
+#include "netipc_win_shm_internal.h"
 #include "netipc/netipc_named_pipe.h" /* nipc_fnv1a_64 */
 #include "netipc_win_security.h"
 
@@ -802,6 +802,24 @@ nipc_win_shm_error_t nipc_win_shm_send(
 /*  Data plane: receive                                                */
 /* ------------------------------------------------------------------ */
 
+static inline nipc_win_shm_error_t finish_receive(
+    nipc_win_shm_ctx_t *ctx, LONG64 expected_seq, LONG mlen, uint32_t max_copy,
+    size_t *msg_len_out)
+{
+    /* A published message is consumed even if its length is invalid. */
+    if (ctx->role == NIPC_WIN_SHM_ROLE_SERVER)
+        ctx->local_req_seq = expected_seq;
+    else
+        ctx->local_resp_seq = expected_seq;
+
+    *msg_len_out = (size_t)mlen;
+    if ((size_t)mlen > max_copy)
+        return NIPC_WIN_SHM_ERR_MSG_TOO_LARGE;
+    if (mlen == 0)
+        return NIPC_WIN_SHM_ERR_BAD_HEADER;
+    return NIPC_WIN_SHM_OK;
+}
+
 nipc_win_shm_error_t nipc_win_shm_receive(
     nipc_win_shm_ctx_t *ctx,
     void *buf,
@@ -983,36 +1001,29 @@ nipc_win_shm_error_t nipc_win_shm_receive(
         }
     }
 
-    /* Message larger than caller buffer or area capacity */
-    if ((size_t)mlen > max_copy) {
-        *msg_len_out = (size_t)mlen;
-        /* Still advance tracking -- message is consumed from SHM perspective */
-        if (ctx->role == NIPC_WIN_SHM_ROLE_SERVER)
-            ctx->local_req_seq = expected_seq;
-        else
-            ctx->local_resp_seq = expected_seq;
-        return NIPC_WIN_SHM_ERR_MSG_TOO_LARGE;
-    }
+    return finish_receive(ctx, expected_seq, mlen, max_copy, msg_len_out);
+}
 
-    /* mlen==0 after sequence advance indicates SHM corruption (send rejects 0-length) */
-    if (mlen == 0) {
-        if (ctx->role == NIPC_WIN_SHM_ROLE_SERVER)
-            ctx->local_req_seq = expected_seq;
-        else
-            ctx->local_resp_seq = expected_seq;
-        *msg_len_out = 0;
+nipc_win_shm_error_t nipc_win_shm_try_receive_response(
+    nipc_win_shm_ctx_t *ctx, void *buf, size_t buf_size, size_t *msg_len_out)
+{
+    if (!ctx || !ctx->base || ctx->role != NIPC_WIN_SHM_ROLE_CLIENT ||
+        !buf || !msg_len_out || buf_size == 0)
+        return NIPC_WIN_SHM_ERR_BAD_PARAM;
+
+    nipc_win_shm_region_header_t *hdr = region_hdr(ctx);
+    LONG64 expected_seq = ctx->local_resp_seq + 1;
+    uint32_t max_copy = buf_size < ctx->response_capacity
+                            ? (uint32_t)buf_size : ctx->response_capacity;
+    LONG mlen;
+    int copy_rc = copy_observed_message(
+        &hdr->resp_seq, &hdr->resp_len, expected_seq, buf,
+        region_ptr(ctx, ctx->response_offset), max_copy, &mlen);
+    if (copy_rc == 0)
+        return NIPC_WIN_SHM_ERR_TIMEOUT;
+    if (copy_rc < 0)
         return NIPC_WIN_SHM_ERR_BAD_HEADER;
-    }
-
-    *msg_len_out = (size_t)mlen;
-
-    /* Advance local tracking */
-    if (ctx->role == NIPC_WIN_SHM_ROLE_SERVER)
-        ctx->local_req_seq = expected_seq;
-    else
-        ctx->local_resp_seq = expected_seq;
-
-    return NIPC_WIN_SHM_OK;
+    return finish_receive(ctx, expected_seq, mlen, max_copy, msg_len_out);
 }
 
 /* ------------------------------------------------------------------ */

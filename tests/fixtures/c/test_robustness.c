@@ -20,6 +20,7 @@
  *   N2  shutdown not blocked by a client that stopped reading
  *   N3  stop before run is honored
  *   N5  SHM client notices a crashed server before its timeout
+ *       SHM client receives a terminal reply published after an idle slice
  *   N5  baseline client reports a crashed server as disconnected
  *   N5  SHM attach stops when the server closes the session
  *   CLOEXEC  every NetIPC socket and pipe is close-on-exec
@@ -217,6 +218,8 @@ typedef struct {
     size_t   raw_len;    /* if non-zero, reply with raw_len opaque bytes */
     bool     block;      /* report entry on stdout, then block until killed */
     int      handled;    /* __atomic: raised once a raw reply is built */
+    nipc_error_t terminal_error;
+    int      release_reply;
 } handler_opts_t;
 
 static nipc_error_t robust_handler(void *user, const nipc_header_t *request_hdr,
@@ -226,6 +229,12 @@ static nipc_error_t robust_handler(void *user, const nipc_header_t *request_hdr,
 {
     handler_opts_t *opts = (handler_opts_t *)user;
     (void)request_hdr;
+
+    if (opts && opts->terminal_error != NIPC_OK) {
+        if (!test_flag_wait(&opts->release_reply))
+            return NIPC_ERR_HANDLER_FAILED;
+        return opts->terminal_error;
+    }
 
     if (opts && opts->block) {
         printf("HELPER_HANDLER_ENTERED\n");
@@ -958,6 +967,7 @@ typedef struct {
     nipc_error_t err;
     uint64_t elapsed_ms;
     int calling; /* __atomic */
+    test_shm_idle_gate_t idle_gate;
 } dead_server_job_t;
 
 static void *dead_server_client_fn(void *arg)
@@ -969,10 +979,13 @@ static void *dead_server_client_fn(void *arg)
     nipc_client_init(&client, TEST_RUN_DIR, job->service, &ccfg);
     nipc_client_refresh(&client);
     nipc_cgroups_resp_view_t view;
+    if (job->shm)
+        nipc_client_set_shm_idle_hook_for_tests(test_wait_at_shm_idle, &job->idle_gate);
     test_flag_set(&job->calling);
     uint64_t start = now_ms();
     job->err = nipc_client_call_cgroups_snapshot_timeout(&client, &view, 10000);
     job->elapsed_ms = now_ms() - start;
+    nipc_client_set_shm_idle_hook_for_tests(NULL, NULL);
     nipc_client_close(&client);
     return NULL;
 }
@@ -994,13 +1007,19 @@ static void client_notices_crashed_server(bool shm)
     check("client connected", test_flag_wait(&job.calling));
     check("request parked in the stalled handler",
           helper_wait_line(helper_out, "HELPER_HANDLER_ENTERED"));
+    if (shm)
+        check("SHM receive reached an idle slice", test_flag_wait(&job.idle_gate.idle));
     close(helper_out);
     kill(server, SIGKILL);
     waitpid(server, NULL, 0);
+    if (shm)
+        test_flag_set(&job.idle_gate.resume);
 
     bool finished = join_within(tid, 15000);
     if (!finished)
         join_rest(tid);
+    if (shm)
+        check("SHM probe resumed after the crash", job.idle_gate.resumed);
     printf("    call returned err=%d after %llums\n", job.err,
            (unsigned long long)job.elapsed_ms);
     check("call fails within 3s of the server crash (timeout is 10s)",
@@ -1015,6 +1034,69 @@ static void test_shm_client_notices_crashed_server(void)
 {
     printf("N5: SHM client notices a crashed server before its timeout\n");
     client_notices_crashed_server(true);
+}
+
+typedef struct {
+    robust_server_t *server;
+    bool session_closed;
+    bool server_stopped;
+} terminal_shm_reply_t;
+
+static void publish_terminal_shm_reply(void *user)
+{
+    terminal_shm_reply_t *reply = user;
+    nipc_client_set_shm_idle_hook_for_tests(NULL, NULL);
+    test_flag_set(&reply->server->opts.release_reply);
+    reply->session_closed = test_server_wait_session_exits(&reply->server->events, 1);
+    if (!reply->session_closed)
+        return;
+    /* A failed reconnect leaves the first attempt's result visible. */
+    reply->server_stopped = stop_server_within(reply->server, 3000);
+    if (!reply->server_stopped)
+        join_rest(reply->server->tid);
+}
+
+static void test_shm_client_receives_terminal_reply_after_idle(void)
+{
+    printf("SHM client receives a terminal reply published after an idle slice\n");
+    const nipc_error_t terminal_errors[] = {
+        NIPC_ERR_OVERFLOW, NIPC_ERR_TRUNCATED, NIPC_ERR_HANDLER_FAILED,
+    };
+    for (size_t i = 0; i < sizeof(terminal_errors) / sizeof(terminal_errors[0]); i++) {
+        robust_server_t rs = {
+            .service = "rob_shm_terminal", .workers = 1, .shm = true,
+            .opts = {.terminal_error = terminal_errors[i]},
+        };
+        bool started = start_server(&rs);
+        check("SHM server started", started);
+        if (!started)
+            return;
+
+        nipc_client_config_t ccfg = client_config(true);
+        nipc_client_ctx_t client;
+        nipc_client_init(&client, TEST_RUN_DIR, rs.service, &ccfg);
+        nipc_client_refresh(&client);
+        check("client is using SHM", nipc_client_ready(&client) && client.shm);
+
+        terminal_shm_reply_t reply = {.server = &rs};
+        nipc_client_set_shm_idle_hook_for_tests(publish_terminal_shm_reply, &reply);
+        nipc_cgroups_resp_view_t view;
+        nipc_error_t err = nipc_client_call_cgroups_snapshot_timeout(&client, &view, 10000);
+        nipc_client_set_shm_idle_hook_for_tests(NULL, NULL);
+
+        check("server published its terminal reply and exited before the probe",
+              reply.session_closed && reply.server_stopped);
+        nipc_error_t expected = terminal_errors[i] == NIPC_ERR_OVERFLOW
+                                    ? NIPC_ERR_OVERFLOW : NIPC_ERR_BAD_LAYOUT;
+        check("client reports the terminal reply status", err == expected);
+        nipc_client_close(&client);
+        if (!reply.session_closed) {
+            test_flag_set(&rs.opts.release_reply);
+            if (!stop_server_within(&rs, 3000))
+                join_rest(rs.tid);
+        }
+        cleanup_all(rs.service);
+    }
 }
 #endif
 
@@ -1267,6 +1349,7 @@ int main(int argc, char **argv)
     test_stop_before_run_is_honored();
 #if defined(__linux__) || defined(__FreeBSD__)
     test_shm_client_notices_crashed_server();
+    test_shm_client_receives_terminal_reply_after_idle();
 #endif
     test_uds_client_reports_crashed_server_as_disconnected();
 #if defined(__linux__) || defined(__FreeBSD__)

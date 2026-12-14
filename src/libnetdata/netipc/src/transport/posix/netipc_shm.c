@@ -18,7 +18,7 @@
  * of the underlying transport.
  */
 
-#include "netipc/netipc_shm.h"
+#include "netipc_shm_internal.h"
 
 #if !defined(__linux__) && !defined(__FreeBSD__)
 
@@ -72,6 +72,15 @@ nipc_shm_error_t nipc_shm_receive(nipc_shm_ctx_t *ctx, void *buf,
   (void)buf_size;
   (void)msg_len_out;
   (void)timeout_ms;
+  return NIPC_SHM_ERR_UNSUPPORTED;
+}
+
+nipc_shm_error_t nipc_shm_try_receive_response(
+    nipc_shm_ctx_t *ctx, void *buf, size_t buf_size, size_t *msg_len_out) {
+  (void)ctx;
+  (void)buf;
+  (void)buf_size;
+  (void)msg_len_out;
   return NIPC_SHM_ERR_UNSUPPORTED;
 }
 
@@ -868,6 +877,34 @@ nipc_shm_error_t nipc_shm_send(nipc_shm_ctx_t *ctx,
 /*  Data plane: receive                                                */
 /* ------------------------------------------------------------------ */
 
+/* Copy a slot immediately after observing its sequence advance. */
+static inline uint32_t copy_observed_message(uint32_t *len_ptr, void *buf,
+                                             const void *data_ptr, uint32_t max_copy)
+{
+    uint32_t mlen = __atomic_load_n(len_ptr, __ATOMIC_ACQUIRE);
+    if (mlen > 0 && mlen <= max_copy)
+        memcpy(buf, data_ptr, mlen);
+    return mlen;
+}
+
+static inline nipc_shm_error_t finish_receive(
+    nipc_shm_ctx_t *ctx, uint64_t expected_seq, uint32_t mlen, uint32_t max_copy,
+    size_t *msg_len_out)
+{
+    /* A published message is consumed even if its length is invalid. */
+    if (ctx->role == NIPC_SHM_ROLE_SERVER)
+        ctx->local_req_seq = expected_seq;
+    else
+        ctx->local_resp_seq = expected_seq;
+
+    *msg_len_out = mlen;
+    if (mlen > max_copy)
+        return NIPC_SHM_ERR_MSG_TOO_LARGE;
+    if (mlen == 0)
+        return NIPC_SHM_ERR_BAD_HEADER;
+    return NIPC_SHM_OK;
+}
+
 nipc_shm_error_t nipc_shm_receive(nipc_shm_ctx_t *ctx,
                                     void *buf,
                                     size_t buf_size,
@@ -924,9 +961,7 @@ nipc_shm_error_t nipc_shm_receive(nipc_shm_ctx_t *ctx,
     for (uint32_t i = 0; i < ctx->spin_tries; i++) {
         uint64_t cur = __atomic_load_n(seq_ptr, __ATOMIC_ACQUIRE);
         if (cur >= expected_seq) {
-            mlen = __atomic_load_n(len_ptr, __ATOMIC_ACQUIRE);
-            if (mlen > 0 && mlen <= max_copy)
-                memcpy(buf, data_ptr, mlen);
+            mlen = copy_observed_message(len_ptr, buf, data_ptr, max_copy);
             observed = true;
             break;
         }
@@ -981,41 +1016,30 @@ nipc_shm_error_t nipc_shm_receive(nipc_shm_ctx_t *ctx,
         }
 
         /* Copy immediately after observing the sequence advance. */
-        mlen = __atomic_load_n(len_ptr, __ATOMIC_ACQUIRE);
-        if (mlen > 0 && mlen <= max_copy)
-            memcpy(buf, data_ptr, mlen);
+        mlen = copy_observed_message(len_ptr, buf, data_ptr, max_copy);
     }
 
-    /* Message larger than caller buffer or area capacity */
-    if (mlen > max_copy) {
-        *msg_len_out = mlen;
-        /* Still advance tracking -- message is consumed from SHM perspective */
-        if (ctx->role == NIPC_SHM_ROLE_SERVER)
-            ctx->local_req_seq = expected_seq;
-        else
-            ctx->local_resp_seq = expected_seq;
-        return NIPC_SHM_ERR_MSG_TOO_LARGE;
-    }
+    return finish_receive(ctx, expected_seq, mlen, max_copy, msg_len_out);
+}
 
-    /* mlen==0 after a sequence advance indicates corruption (send rejects 0-length) */
-    if (mlen == 0) {
-        if (ctx->role == NIPC_SHM_ROLE_SERVER)
-            ctx->local_req_seq = expected_seq;
-        else
-            ctx->local_resp_seq = expected_seq;
-        *msg_len_out = 0;
-        return NIPC_SHM_ERR_BAD_HEADER;
-    }
+nipc_shm_error_t nipc_shm_try_receive_response(
+    nipc_shm_ctx_t *ctx, void *buf, size_t buf_size, size_t *msg_len_out)
+{
+    if (!ctx || !ctx->base || ctx->role != NIPC_SHM_ROLE_CLIENT ||
+        !buf || !msg_len_out || buf_size == 0)
+        return NIPC_SHM_ERR_BAD_PARAM;
 
-    *msg_len_out = mlen;
+    uint64_t expected_seq = ctx->local_resp_seq + 1;
+    uint64_t *seq_ptr = shm_seq_ptr(ctx->base, SHM_OFF_RESP_SEQ);
+    if (__atomic_load_n(seq_ptr, __ATOMIC_ACQUIRE) < expected_seq)
+        return NIPC_SHM_ERR_TIMEOUT;
 
-    /* Advance local tracking. */
-    if (ctx->role == NIPC_SHM_ROLE_SERVER)
-        ctx->local_req_seq = expected_seq;
-    else
-        ctx->local_resp_seq = expected_seq;
-
-    return NIPC_SHM_OK;
+    uint32_t max_copy = buf_size < ctx->response_capacity
+                            ? (uint32_t)buf_size : ctx->response_capacity;
+    uint32_t mlen = copy_observed_message(
+        shm_u32_ptr(ctx->base, SHM_OFF_RESP_LEN), buf,
+        region_ptr(ctx, ctx->response_offset), max_copy);
+    return finish_receive(ctx, expected_seq, mlen, max_copy, msg_len_out);
 }
 
 /* ------------------------------------------------------------------ */

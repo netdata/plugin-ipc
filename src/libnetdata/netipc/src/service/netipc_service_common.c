@@ -712,3 +712,17 @@ void nipc_client_set_shm_attach_timeout_for_tests(nipc_client_ctx_t *ctx,
                                                   uint32_t timeout_ms) {
   ctx->shm_attach_timeout_ms = timeout_ms;
 }
+
+static _Thread_local void (*shm_idle_hook)(void *user);
+static _Thread_local void *shm_idle_user;
+
+void nipc_client_set_shm_idle_hook_for_tests(void (*hook)(void *user),
+                                             void *user) {
+  shm_idle_hook = hook;
+  shm_idle_user = user;
+}
+
+void nipc_service_common_report_shm_idle_for_tests(void) {
+  if (shm_idle_hook)
+    shm_idle_hook(shm_idle_user);
+}

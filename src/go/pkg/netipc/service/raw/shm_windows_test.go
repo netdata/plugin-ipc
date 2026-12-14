@@ -567,3 +567,14 @@ func TestWinShmRegionOnlyForShmSessions(t *testing.T) {
 		t.Fatalf("failed SHM create reported %d regions, want 0", n)
 	}
 }
+
+func newShmClosePair(t *testing.T, handler DispatchHandler) (*Server, *Client) {
+	t.Helper()
+	svc := uniqueWinService("go_close_at_slice")
+	ts := startTestServerWinWithConfig(svc, testWinShmServerConfig(), protocol.MethodIncrement, handler)
+	t.Cleanup(ts.stop)
+	client := NewIncrementClient(winTestRunDir, svc, testWinShmClientConfig())
+	t.Cleanup(client.Close)
+	waitWinClientReady(t, client)
+	return ts.server, client
+}

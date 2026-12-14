@@ -221,6 +221,20 @@ typedef struct {
     int shm_created;
 } test_server_events_t;
 
+typedef struct {
+    int idle;
+    int resume;
+    bool resumed;
+} test_shm_idle_gate_t;
+
+static inline void test_wait_at_shm_idle(void *user)
+{
+    test_shm_idle_gate_t *gate = user;
+    nipc_client_set_shm_idle_hook_for_tests(NULL, NULL);
+    test_flag_set(&gate->idle);
+    gate->resumed = test_flag_wait(&gate->resume);
+}
+
 static inline void test_server_event_hook(void *user, int event)
 {
     test_server_events_t *ev = (test_server_events_t *)user;
