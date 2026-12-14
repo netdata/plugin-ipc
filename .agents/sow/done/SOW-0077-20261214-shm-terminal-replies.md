@@ -2,9 +2,9 @@
 
 ## Status
 
-Status: in-progress
+Status: completed
 
-Sub-state: Reproduced on merged main. The review tests and tracking remain separate from the SHM implementation.
+Sub-state: Implemented and validated on Linux and macOS. Native Windows coverage runs in CI.
 
 ## Requirements
 
@@ -15,7 +15,7 @@ Preserve a reply already published by the server before reporting a disconnected
 ### User Request
 
 Review [the post-merge feedback](https://github.com/netdata/plugin-ipc/pull/21#issuecomment-7703114000),
-fix the shared-memory race in a separate draft PR and include the remaining coverage and tracking in a second commit.
+fix the shared-memory race in a separate draft PR and include the remaining coverage and tracking in a separate commit.
 
 ### Assistant Understanding
 
@@ -94,10 +94,10 @@ Validation plan:
 
 Artifact impact plan:
 
-- AGENTS.md and runtime skills retain their workflow. This is contract compliance. The existing protocol
-  and platform specs, integration guidance and operator commands already describe the expected behavior.
+- AGENTS.md and runtime skills retain their workflow. This is contract compliance. Level 2 already describes the expected behavior.
+  Check that both Level 1 probe descriptions match it.
   Check any exposed transport helpers against those surfaces at close.
-- Complete this SOW in the requested second commit. Update only the affected historical statements in SOW-0075.
+- Complete this SOW in the requested test and tracking commit. Update only the affected historical statements in SOW-0075.
 
 Open decisions:
 
@@ -106,7 +106,7 @@ Open decisions:
 ## Implications And Decisions
 
 On 2026-12-14 the user approved (1) a separate tested draft PR for the nonblocking final check and
-(2) a second commit for all four coverage and tracking items. Keep the separately rebased CI PR independent.
+(2) a separate commit for all four coverage and tracking items. Keep the separately rebased CI PR independent.
 
 ## Plan
 
@@ -134,11 +134,23 @@ Keep the two work items separate and commit any verified review correction indep
   The abort and expiry regressions then returned the expected errors. Clarified
   both transport specs. This correction precedes the remaining #21 tests.
 
+- Added coverage for the ninth overflow and the last allowed retry using C snapshots and Rust
+  increment calls. Go now asserts Broken when a call observes a pending abort. Updated SOW-0075
+  with the shared changes and outstanding pre-vendoring floor check.
+- Extended the live C service tests. The baseline batch rejection and two malformed SHM requests
+  all close their sessions without invoking the handler. For replies the fixtures use LIMIT_EXCEEDED
+  so accepting the envelope would yield overflow instead of the expected layout error.
+  The first test run waited for two additional session exits after already consuming the first.
+  Corrected it to consume one exit per case and reran successfully.
+- Independent re-review confirmed the precedence fix across all six loops. To avoid depending on
+  a Windows wait tick, the deadline test starts a Go timer for one full budget inside the probe.
+  Its only purpose is to expire the call. Handler entry, publication and exit use events.
+
 ## Validation
 
 - Linux amd64. All three Go status cases failed with disconnected before the repair and passed afterward.
   The empty follow-up read returned disconnected. CTest passed 20/20 including C robustness.
-  Go race and vet passed. Rust 1.91 and stable passed 451 library tests each, formatting and the stable
+  Go race and vet passed. Rust 1.91 and stable passed 453 library tests each, formatting and the stable
   Clippy correctness and suspicious-code gates. An extra all-warnings-as-errors check rejected unrelated
   style lints in existing code. Windows Rust all-targets cross-check passed.
 - Real service exchanges on Linux with the #23 runner at ad8201b passed 27/27 each on baseline and SHM.
@@ -150,15 +162,27 @@ Keep the two work items separate and commit any verified review correction indep
   idle and disconnected case. C uses inline copy and consumption helpers. Rust specializes the two paths.
   Go checks waiting policy outside the spin loops. Include the receive paths in the benchmark floor
   checks before vendoring. No performance result is claimed here.
-- The separate test and tracking commit and independent review remain in scope.
+- Confirmed the abort and timeout cases returned late success on da10b8c, then passed with
+  the control checks. The C and Rust cap tests observe nine real handler calls and eight reconnects.
+  Rust also checks success on the eighth retry. No protocol layout or service signature changes.
 
 Sensitive data gate:
 
 - Checked the staged changes. Only synthetic tests and aggregate results are recorded.
 
+### Artifact maintenance
+
+- Updated both Level 1 SHM specs to agree with Level 2 error precedence. Go transport comments
+  document both nonblocking methods. No change to platform scope, operator settings, client
+  call instructions or integration steps, so the platform note and integrator skill stay current.
+- The test and vendoring workflows are unchanged. No AGENTS.md or runtime skill changes.
+- Updated SOW-0075 and kept the pre-vendoring benchmark requirement there. SOW-0076 owns the
+  independent CI change. This SOW closes with the test and tracking commit.
+
 ## Outcome
 
-The first commit covers the race on both transports in all three languages.
+The nonblocking final read and review correction cover all three languages on POSIX and Windows.
+The remaining review items are addressed in a separate test and tracking commit.
 
 ## Lessons Extracted
 
@@ -167,7 +191,7 @@ tests the ordering without relying on scheduling luck.
 
 ## Followup
 
-The remaining review items belong to the second commit requested by the user.
+All five review items are covered. SOW-0075 tracks the benchmark run before vendoring.
 
 ## Regression Log
 

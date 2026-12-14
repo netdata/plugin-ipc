@@ -4,7 +4,8 @@
 
 Status: in-progress
 
-Sub-state: implemented in C, Rust and Go, validated on macOS arm64, Linux arm64 and Linux x86_64, independently reviewed and review findings addressed. Remaining: Windows and 32-bit runs in upstream CI; the SOW closes with the merge.
+Sub-state: Merged in #21 at 49430fcd11f6. Windows MSYS2 runtime and Linux i386 and ARM checks passed.
+The pre-vendoring benchmark floor check remains outstanding. The post-merge review is tracked in SOW-0077.
 
 ## Requirements
 
@@ -83,7 +84,18 @@ Existing patterns to reuse:
 
 Risk and blast radius:
 
-- Additive: no existing method, layout or behavior changes. Shared code is only extended (method constant, scratch pool, fixture modes, script lists).
+- Method 6 adds a wire format without changing existing layouts. The shared
+  Level 2 changes also affect existing methods. C, Rust and Go now send
+  the eighth overflow retry. Go and Rust close the session after replying
+  with BAD_ENVELOPE or INTERNAL_ERROR, as C already does.
+- A Go call that observes an already pending abort in the shared retry
+  wrapper now disconnects, enters Broken and returns ErrAborted. Increment,
+  string reverse and snapshot previously returned ErrAborted while staying
+  Ready. The lookup entry points already checked this condition.
+- Before vendoring, run the POSIX and Windows benchmark suites on the final
+  candidate and check the generated reports against the performance floors.
+  Include shared dispatch, envelope validation and the SHM receive paths
+  from SOW-0077. The earlier diagnostic runs do not establish floor parity.
 
 Sensitive data handling plan:
 

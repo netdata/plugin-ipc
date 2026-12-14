@@ -5,6 +5,7 @@ package raw
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
 )
@@ -75,19 +76,28 @@ func TestShmCloseRespectsCallControls(t *testing.T) {
 				t.Fatal(err)
 			}
 			waitClosed(entered, "handler entry")
+			timeoutMs := uint32(10)
+			if tc.abort {
+				timeoutMs = uint32(testWaitLimit.Milliseconds())
+			}
+			probed := false
 			client.beforeShmProbe = func() {
+				probed = true
 				if tc.abort {
 					client.Abort()
+				} else {
+					// A Windows wait slice can end on a coarser clock tick.
+					// Expire the Go deadline before allowing the reply.
+					<-time.After(time.Duration(timeoutMs) * time.Millisecond)
 				}
 				server.Stop()
 				close(release)
 				waitSessionExits(server, 1)
 			}
-			timeoutMs := uint32(10)
-			if tc.abort {
-				timeoutMs = uint32(testWaitLimit.Milliseconds())
-			}
 			_, _, err := client.transportReceiveWithControl(timeoutMs, client.abortSignal())
+			if !probed {
+				t.Fatal("receive did not reach the idle probe")
+			}
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("got %v after close, want %v", err, tc.want)
 			}

@@ -6091,6 +6091,9 @@ typedef enum {
     FAKE_SHM_RESP_BAD_CODE,
     FAKE_SHM_RESP_BAD_MESSAGE_ID,
     FAKE_SHM_RESP_BAD_ITEM_COUNT,
+    FAKE_SHM_OWNERSHIP_BATCH,
+    FAKE_SHM_OWNERSHIP_COUNT,
+    FAKE_SHM_OWNERSHIP_LENGTH,
 } fake_shm_response_mode_t;
 
 typedef struct {
@@ -6244,6 +6247,24 @@ static void *fake_shm_response_server_thread_fn(void *arg)
             .item_count = 1,
             .message_id = req_hdr.message_id + 1,
             .transport_status = NIPC_STATUS_OK,
+        };
+        nipc_header_encode(&resp_hdr, msg, sizeof(msg));
+        publish_raw_shm_message(&shm, msg, sizeof(msg), (uint32_t)sizeof(msg));
+        break;
+    }
+    case FAKE_SHM_OWNERSHIP_BATCH:
+    case FAKE_SHM_OWNERSHIP_COUNT:
+    case FAKE_SHM_OWNERSHIP_LENGTH: {
+        /* A valid envelope would map this status to OVERFLOW. The client
+         * must reject the outer fields before interpreting the status. */
+        uint8_t msg[NIPC_HEADER_LEN];
+        nipc_header_t resp_hdr = {
+            .magic = NIPC_MAGIC_MSG, .version = NIPC_VERSION, .header_len = NIPC_HEADER_LEN,
+            .kind = NIPC_KIND_RESPONSE, .code = req_hdr.code,
+            .message_id = req_hdr.message_id, .transport_status = NIPC_STATUS_LIMIT_EXCEEDED,
+            .flags = ctx->mode == FAKE_SHM_OWNERSHIP_BATCH ? NIPC_FLAG_BATCH : 0,
+            .item_count = ctx->mode == FAKE_SHM_OWNERSHIP_COUNT ? 2 : 1,
+            .payload_len = ctx->mode == FAKE_SHM_OWNERSHIP_LENGTH ? 1 : 0,
         };
         nipc_header_encode(&resp_hdr, msg, sizeof(msg));
         publish_raw_shm_message(&shm, msg, sizeof(msg), (uint32_t)sizeof(msg));
@@ -6456,6 +6477,8 @@ static void test_shm_l2_service(void)
 /*  Coverage: SHM client rejects malformed raw responses               */
 /* ------------------------------------------------------------------ */
 
+static nipc_ownership_req_t ownership_test_request(void);
+
 static void test_shm_client_rejects_malformed_responses(void)
 {
     struct {
@@ -6470,6 +6493,9 @@ static void test_shm_client_rejects_malformed_responses(void)
         { FAKE_SHM_RESP_BAD_KIND, "svc_shm_resp_kind", "wrong SHM response kind", NIPC_ERR_BAD_KIND },
         { FAKE_SHM_RESP_BAD_CODE, "svc_shm_resp_code", "wrong SHM response code", NIPC_ERR_BAD_LAYOUT },
         { FAKE_SHM_RESP_BAD_MESSAGE_ID, "svc_shm_resp_id", "wrong SHM response message_id", NIPC_ERR_BAD_LAYOUT },
+        { FAKE_SHM_OWNERSHIP_BATCH, "svc_shm_own_batch", "batched ownership response", NIPC_ERR_BAD_LAYOUT },
+        { FAKE_SHM_OWNERSHIP_COUNT, "svc_shm_own_count", "wrong ownership count", NIPC_ERR_BAD_LAYOUT },
+        { FAKE_SHM_OWNERSHIP_LENGTH, "svc_shm_own_length", "wrong ownership length", NIPC_ERR_BAD_LAYOUT },
     };
 
     printf("Test: SHM client rejects malformed raw responses\n");
@@ -6506,8 +6532,17 @@ static void test_shm_client_rejects_malformed_responses(void)
         check(msg, nipc_client_ready(&client) && client.shm != NULL);
 
         if (nipc_client_ready(&client) && client.shm != NULL) {
-            nipc_cgroups_resp_view_t view;
-            nipc_error_t err = nipc_client_call_cgroups_snapshot(&client, &view);
+            nipc_error_t err;
+            if (cases[i].mode == FAKE_SHM_OWNERSHIP_BATCH ||
+                cases[i].mode == FAKE_SHM_OWNERSHIP_COUNT ||
+                cases[i].mode == FAKE_SHM_OWNERSHIP_LENGTH) {
+                nipc_ownership_req_t req = ownership_test_request();
+                nipc_ownership_resp_view_t view;
+                err = nipc_client_call_collection_ownership(&client, &req, &view);
+            } else {
+                nipc_cgroups_resp_view_t view;
+                err = nipc_client_call_cgroups_snapshot(&client, &view);
+            }
             snprintf(msg, sizeof(msg), "%s: client returns expected error", cases[i].label);
             check(msg, err == cases[i].expected);
             snprintf(msg, sizeof(msg), "%s: client no longer stays READY after malformed reply", cases[i].label);
@@ -8026,11 +8061,78 @@ static void test_collection_ownership_single_envelope(void)
               resp.transport_status == NIPC_STATUS_BAD_ENVELOPE &&
               resp.flags == 0 && resp.item_count == 1 && len == 0 &&
               __atomic_load_n(&g_ownership_handler_calls, __ATOMIC_RELAXED) == 0);
+        check("ownership session closed after bad envelope",
+              test_server_wait_session_exits(&sctx.events, 1));
         nipc_uds_close_session(&session);
     }
     stop_lookup_server(&sctx, tid);
     cleanup_all(svc);
 }
+
+#if defined(__linux__) || defined(__FreeBSD__)
+static void test_ownership_shm_request_envelopes(void)
+{
+    const char *svc = "svc_ownership_shm_envelopes";
+    cleanup_all(svc);
+    lookup_server_thread_ctx_t sctx = {0};
+    pthread_t tid;
+    sctx.config = default_service_server_config();
+    sctx.config.supported_profiles |= NIPC_PROFILE_SHM_HYBRID;
+    sctx.config.preferred_profiles = NIPC_PROFILE_SHM_HYBRID;
+    sctx.has_config = 1;
+    sctx.ownership_handler.handle = ownership_test_handler;
+    __atomic_store_n(&g_ownership_handler_calls, 0, __ATOMIC_RELAXED);
+    start_lookup_server(&sctx, svc, LOOKUP_SERVER_OWNERSHIP, &tid);
+
+    /* SHM preserves the outer length independently of the slot size. */
+    nipc_ownership_req_t req = ownership_test_request();
+    uint8_t msg[NIPC_HEADER_LEN + 512];
+    size_t n = 0;
+    check("encode ownership payload for SHM", nipc_ownership_req_encode(
+              &req, msg + NIPC_HEADER_LEN, 512, &n) == NIPC_OK);
+    const struct {
+        const char *label;
+        uint32_t count;
+        uint32_t extra;
+    } cases[] = {
+        { "reject two outer ownership items", 2, 0 },
+        { "reject mismatched ownership payload length", 1, 1 },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        nipc_client_ctx_t client;
+        nipc_client_config_t cfg = default_client_config();
+        cfg.supported_profiles |= NIPC_PROFILE_SHM_HYBRID;
+        cfg.preferred_profiles = NIPC_PROFILE_SHM_HYBRID;
+        nipc_client_init(&client, TEST_RUN_DIR, svc, &cfg);
+        nipc_client_refresh(&client);
+        check("ownership request negotiated SHM", nipc_client_ready(&client) && client.shm);
+        if (client.shm) {
+            nipc_header_t hdr = {
+                .magic = NIPC_MAGIC_MSG, .version = NIPC_VERSION, .header_len = NIPC_HEADER_LEN,
+                .kind = NIPC_KIND_REQUEST, .code = NIPC_METHOD_COLLECTION_OWNERSHIP,
+                .item_count = cases[i].count, .payload_len = (uint32_t)n + cases[i].extra,
+                .message_id = 1,
+            };
+            uint8_t reply[512];
+            nipc_header_t resp = {0};
+            size_t len = 0;
+            check(cases[i].label,
+                  nipc_header_encode(&hdr, msg, sizeof(msg)) == NIPC_HEADER_LEN &&
+                  nipc_shm_send(client.shm, msg, NIPC_HEADER_LEN + n) == NIPC_SHM_OK &&
+                  nipc_shm_receive(client.shm, reply, sizeof(reply), &len, 5000) == NIPC_SHM_OK &&
+                  len == NIPC_HEADER_LEN && nipc_header_decode(reply, len, &resp) == NIPC_OK &&
+                  resp.transport_status == NIPC_STATUS_BAD_ENVELOPE &&
+                  resp.message_id == hdr.message_id && resp.payload_len == 0 &&
+                  __atomic_load_n(&g_ownership_handler_calls, __ATOMIC_RELAXED) == 0);
+            check("ownership SHM session closed after bad envelope",
+                  test_server_wait_session_exits(&sctx.events, 1));
+        }
+        nipc_client_close(&client);
+    }
+    stop_lookup_server(&sctx, tid);
+    cleanup_all(svc);
+}
+#endif
 
 static void check_ownership_growth(const char *svc, uint32_t count,
                                    uint32_t expected_reconnects)
@@ -8086,6 +8188,54 @@ static nipc_error_t ownership_raw_dispatch(
     return nipc_dispatch_collection_ownership(request, request_len, response,
                                               response_size, response_len,
                                               ownership_test_handler, user);
+}
+
+static unsigned snapshot_attempts;
+
+static nipc_error_t snapshot_always_overflows(
+    void *user, const nipc_header_t *hdr, const uint8_t *request, size_t request_len,
+    uint8_t *response, size_t response_size, size_t *response_len)
+{
+    (void)user;
+    (void)hdr;
+    (void)request;
+    (void)request_len;
+    (void)response;
+    (void)response_size;
+    *response_len = 0;
+    __atomic_add_fetch(&snapshot_attempts, 1, __ATOMIC_RELAXED);
+    return NIPC_ERR_OVERFLOW;
+}
+
+static void test_snapshot_overflow_retry_cap(void)
+{
+    const char *svc = "svc_snapshot_retry_cap";
+    cleanup_all(svc);
+    __atomic_store_n(&snapshot_attempts, 0, __ATOMIC_RELAXED);
+    raw_method_server_thread_ctx_t sctx;
+    pthread_t tid;
+    nipc_uds_server_config_t cfg = default_server_config();
+    cfg.max_response_payload_bytes = 0; /* Allow growth on every retry. */
+    start_configured_raw_method_server(&sctx, svc, NIPC_METHOD_CGROUPS_SNAPSHOT,
+                                       snapshot_always_overflows, cfg, &tid);
+
+    nipc_client_ctx_t client;
+    nipc_client_config_t ccfg = default_client_config();
+    ccfg.max_response_payload_bytes = 1024;
+    nipc_client_init(&client, TEST_RUN_DIR, svc, &ccfg);
+    nipc_client_refresh(&client);
+    nipc_cgroups_resp_view_t view;
+    nipc_error_t err = nipc_client_call_cgroups_snapshot(&client, &view);
+    check("snapshot stops on ninth overflow",
+          err == NIPC_ERR_OVERFLOW && client.state == NIPC_CLIENT_BROKEN &&
+          client.error_count == 1 && client.call_count == 0);
+    check("snapshot sent an initial request plus eight retries",
+          __atomic_load_n(&snapshot_attempts, __ATOMIC_RELAXED) == 9 &&
+          client.reconnect_count == 8);
+
+    nipc_client_close(&client);
+    stop_raw_method_server(&sctx, tid);
+    cleanup_all(svc);
 }
 
 static void test_collection_ownership_eighth_retry(void)
@@ -8444,8 +8594,12 @@ int main(void)
     test_cgroups_lookup_rejects_mixed_generation_retry(); printf("\n");
     test_apps_lookup_rejects_mixed_generation_retry(); printf("\n");
     test_collection_ownership_single_envelope();
+#if defined(__linux__) || defined(__FreeBSD__)
+    test_ownership_shm_request_envelopes();
+#endif
     test_collection_ownership_default_growth();
     test_collection_ownership_eighth_retry();
+    test_snapshot_overflow_retry_cap();
     test_collection_ownership_call(); printf("\n");
     test_collection_ownership_rejects_requests_locally(); printf("\n");
     test_collection_ownership_handler_mistakes(); printf("\n");

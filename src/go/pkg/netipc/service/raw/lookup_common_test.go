@@ -303,6 +303,9 @@ func TestClientTimeoutAbortCapacityAndRetryHelpers(t *testing.T) {
 	if err := client.callWithRetry(0, func() error { return nil }); !errors.Is(err, protocol.ErrAborted) {
 		t.Fatalf("aborted retry wrapper error = %v, want ErrAborted", err)
 	}
+	if client.state != StateBroken {
+		t.Fatalf("pending abort state = %d, want StateBroken", client.state)
+	}
 
 	client = NewIncrementClient("", "", testLookupClientConfig())
 	client.state = StateReady

@@ -761,7 +761,7 @@ mod tests {
         reply.encode(&mut message);
 
         // Publish and close at the probe, after the initial receive has timed out.
-        let len = receive_shm_with_control(&mut client, &mut scratch, 500, &abort, || {
+        let len = receive_shm_with_control(&mut client, &mut scratch, 5000, &abort, || {
             server.send(&message).expect("server send");
             server.destroy();
             true
@@ -795,7 +795,7 @@ mod tests {
         let mut scratch = [0; HEADER_SIZE];
 
         assert_eq!(
-            receive_shm_with_control(&mut client, &mut scratch, 500, &abort, || {
+            receive_shm_with_control(&mut client, &mut scratch, 5000, &abort, || {
                 server.destroy();
                 true
             }),
