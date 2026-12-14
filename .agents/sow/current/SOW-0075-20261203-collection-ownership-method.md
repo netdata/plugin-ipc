@@ -296,6 +296,19 @@ Implementation choices within those decisions:
 - The follow-up changes affect tests and review evidence only. They do
   not change the measured library paths or add any deployment requirement.
 
+### CI follow-up
+
+- At f52622b Codacy cleared the pool assertion. The Windows runtime,
+  macOS, 32-bit and Linux cross-target jobs passed. The Linux Go job
+  failed at its gosec step. Reproduced G115 with version 2.30.0 in the
+  new envelope helper. Its signed size argument always came from len,
+  but converting it to uint64 depended on that caller invariant.
+- Compare both lengths as int64, which represents every uint32 wire
+  length and every Go int. This preserves the comparison on 32-bit and
+  64-bit targets without a suppression. The targeted Linux integer
+  conversion check passed on the pinned and corrected packages. Go vet
+  and race tests passed for the affected service code.
+
 ### Original validation
 
 Acceptance criteria evidence:

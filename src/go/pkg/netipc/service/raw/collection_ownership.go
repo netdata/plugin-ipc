@@ -9,7 +9,7 @@ import (
 // The ownership item directory is inside one message. Check the outer
 // header before a batch can be split or a reply used.
 func validOwnershipEnvelope(hdr protocol.Header, size int) bool {
-	return hdr.Flags == 0 && hdr.ItemCount == 1 && uint64(hdr.PayloadLen) == uint64(size) &&
+	return hdr.Flags == 0 && hdr.ItemCount == 1 && int64(hdr.PayloadLen) == int64(size) &&
 		(hdr.Kind != protocol.KindRequest || hdr.TransportStatus == protocol.StatusOK)
 }
 
