@@ -389,7 +389,8 @@ fn serve(
     let runner = thread::spawn(run);
     if !listening.wait(Duration::from_secs(5)) {
         stop_flag.store(false, std::sync::atomic::Ordering::Release);
-        let _ = runner.join();
+        // A late bind can reset the running flag and block in accept.
+        // Report the timeout to main, which exits this fixture process.
         eprintln!("server: not listening after 5s");
         return 1;
     }

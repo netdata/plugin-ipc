@@ -165,6 +165,8 @@ PR review decisions by the user on 2026-12-14:
 3. Expose the existing Rust stop handle through the new ownership facade only.
 4. Match the HA provider. Keep a lease holder per consumer, group spelling
    and unit. Route both spellings to the same decision in a single group.
+5. Update the human-written PR description with the corrected lease and
+   replay semantics, shared changes and validation. Preserve draft status.
 
 Decided by the user on 2026-12-03:
 
@@ -274,6 +276,25 @@ Implementation choices within those decisions:
   +7.8% C for SHM snapshot. Ranges overlapped in all three cases. These
   are diagnostics, not a full matrix or a performance floor result.
   The drivers have no ownership scenario.
+
+### Independent review of 76f43a8
+
+- No production blockers found. The reviewer identified a missing C test
+  of the eighth retry and a Windows fixture timeout that could block on
+  a late listener. The POSIX fixture used the same unconditional join.
+- Exercised the C client against a raw server starting at 1024 bytes with
+  the real ownership dispatcher and 16,384 items. Relinking only the
+  pinned retry function failed the new case on macOS (620 passed, one
+  failed). The updated client passed all 621 checks. Linux passed all
+  740 service checks with sanitizers, including the eight reconnects.
+- On startup timeout both Rust interop binaries now return to their
+  process exit path without joining a thread that may still bind and
+  enter accept. In an isolated POSIX harness the original fixture helper
+  with a stalled runner exceeded a nine-second test bound. The updated
+  helper returned its five-second error. The baseline and SHM interop
+  matrices passed 45/45 each after the fixture change.
+- The follow-up changes affect tests and review evidence only. They do
+  not change the measured library paths or add any deployment requirement.
 
 ### Original validation
 

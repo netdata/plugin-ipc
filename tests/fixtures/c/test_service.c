@@ -471,6 +471,7 @@ typedef struct {
     nipc_managed_server_t server;
     test_server_events_t events;
     nipc_server_handler_fn handler;
+    nipc_uds_server_config_t config;
     int ready;
     int done;
 } raw_method_server_thread_ctx_t;
@@ -480,9 +481,8 @@ static void *raw_method_server_thread_fn(void *arg)
     raw_method_server_thread_ctx_t *ctx =
         (raw_method_server_thread_ctx_t *)arg;
 
-    nipc_uds_server_config_t scfg = default_server_config();
     nipc_error_t err = nipc_server_init(&ctx->server, TEST_RUN_DIR,
-                                        ctx->service, &scfg, 1,
+                                        ctx->service, &ctx->config, 1,
                                         ctx->method_code, ctx->handler, NULL);
     if (err != NIPC_OK) {
         fprintf(stderr, "raw method server init failed: %d\n", err);
@@ -498,19 +498,28 @@ static void *raw_method_server_thread_fn(void *arg)
     return NULL;
 }
 
+static void start_configured_raw_method_server(
+    raw_method_server_thread_ctx_t *sctx, const char *service, uint16_t method_code,
+    nipc_server_handler_fn handler, nipc_uds_server_config_t config, pthread_t *tid)
+{
+    memset(sctx, 0, sizeof(*sctx));
+    sctx->service = service;
+    sctx->method_code = method_code;
+    sctx->handler = handler;
+    sctx->config = config;
+    pthread_create(tid, NULL, raw_method_server_thread_fn, sctx);
+
+    (void)test_flag_wait_any(&sctx->ready, &sctx->done);
+}
+
 static void start_raw_method_server(raw_method_server_thread_ctx_t *sctx,
                                     const char *service,
                                     uint16_t method_code,
                                     nipc_server_handler_fn handler,
                                     pthread_t *tid)
 {
-    memset(sctx, 0, sizeof(*sctx));
-    sctx->service = service;
-    sctx->method_code = method_code;
-    sctx->handler = handler;
-    pthread_create(tid, NULL, raw_method_server_thread_fn, sctx);
-
-    (void)test_flag_wait_any(&sctx->ready, &sctx->done);
+    start_configured_raw_method_server(sctx, service, method_code, handler,
+                                       default_server_config(), tid);
 }
 
 static void stop_raw_method_server(raw_method_server_thread_ctx_t *sctx,
@@ -8023,6 +8032,34 @@ static void test_collection_ownership_single_envelope(void)
     cleanup_all(svc);
 }
 
+static void check_ownership_growth(const char *svc, uint32_t count,
+                                   uint32_t expected_reconnects)
+{
+    nipc_client_ctx_t client;
+    nipc_client_config_t cfg = default_client_config();
+    cfg.max_request_payload_bytes = 2 * 1024 * 1024;
+    cfg.max_response_payload_bytes = NIPC_MAX_PAYLOAD_DEFAULT;
+    nipc_client_init(&client, TEST_RUN_DIR, svc, &cfg);
+    nipc_client_refresh(&client);
+    nipc_ownership_req_t req = ownership_test_request();
+    nipc_ownership_req_item_t *items = calloc(count, sizeof(*items));
+    check("allocate ownership items", items != NULL);
+    if (items) {
+        for (size_t i = 0; i < count; i++)
+            items[i] = req.items[i % 2];
+        req.items = items;
+        req.item_count = count;
+        nipc_ownership_resp_view_t view;
+        uint16_t status;
+        check(svc, nipc_client_call_collection_ownership(&client, &req, &view) == NIPC_OK &&
+              view.item_count == count && client.reconnect_count == expected_reconnects &&
+              nipc_ownership_resp_status(&view, count - 1, &status) == NIPC_OK &&
+              status == NIPC_OWNERSHIP_STATUS_RELEASED);
+        free(items);
+    }
+    nipc_client_close(&client);
+}
+
 static void test_collection_ownership_default_growth(void)
 {
     const char *svc = "svc_ownership_growth";
@@ -8030,37 +8067,42 @@ static void test_collection_ownership_default_growth(void)
     lookup_server_thread_ctx_t sctx = {0};
     pthread_t tid;
     sctx.config = default_service_server_config();
-    sctx.config.max_request_payload_bytes = NIPC_MAX_PAYLOAD_CAP;
+    sctx.config.max_request_payload_bytes = 2 * 1024 * 1024;
     sctx.config.max_response_payload_bytes = 0;
     sctx.has_config = 1;
     sctx.ownership_handler.handle = ownership_test_handler;
     start_lookup_server(&sctx, svc, LOOKUP_SERVER_OWNERSHIP, &tid);
-
-    nipc_client_ctx_t client;
-    nipc_client_config_t cfg = default_client_config();
-    cfg.max_request_payload_bytes = NIPC_MAX_PAYLOAD_CAP;
-    nipc_client_init(&client, TEST_RUN_DIR, svc, &cfg);
-    nipc_client_refresh(&client);
-    /* 8192 statuses and the header exceed the 64 KiB starting budget. */
-    nipc_ownership_req_t req = ownership_test_request();
-    nipc_ownership_req_item_t *items = calloc(8192, sizeof(*items));
-    check("allocate ownership items", items != NULL);
-    if (items) {
-        for (size_t i = 0; i < 8192; i++)
-            items[i] = req.items[i % 2];
-        req.items = items;
-        req.item_count = 8192;
-        nipc_ownership_resp_view_t view;
-        uint16_t status;
-        check("ownership default response grows on reconnect",
-              nipc_client_call_collection_ownership(&client, &req, &view) == NIPC_OK &&
-              view.item_count == req.item_count && client.reconnect_count == 1 &&
-              nipc_ownership_resp_status(&view, 8191, &status) == NIPC_OK &&
-              status == NIPC_OWNERSHIP_STATUS_RELEASED);
-        free(items);
-    }
-    nipc_client_close(&client);
+    /* 8192 statuses and the header exceed the typed C server's 64 KiB start. */
+    check_ownership_growth(svc, 8192, 1);
     stop_lookup_server(&sctx, tid);
+    cleanup_all(svc);
+}
+
+static nipc_error_t ownership_raw_dispatch(
+    void *user, const nipc_header_t *hdr, const uint8_t *request, size_t request_len,
+    uint8_t *response, size_t response_size, size_t *response_len)
+{
+    (void)hdr;
+    return nipc_dispatch_collection_ownership(request, request_len, response,
+                                              response_size, response_len,
+                                              ownership_test_handler, user);
+}
+
+static void test_collection_ownership_eighth_retry(void)
+{
+    const char *svc = "svc_ownership_eighth_retry";
+    cleanup_all(svc);
+    raw_method_server_thread_ctx_t sctx;
+    pthread_t tid;
+    nipc_uds_server_config_t cfg = default_server_config();
+    cfg.max_request_payload_bytes = 2 * 1024 * 1024;
+    cfg.max_response_payload_bytes = 0;
+    start_configured_raw_method_server(&sctx, svc, NIPC_METHOD_COLLECTION_OWNERSHIP,
+                                       ownership_raw_dispatch, cfg, &tid);
+    /* A raw server starts at 1024 bytes. A 131104-byte reply first fits
+     * on the eighth doubling, as with the Go and Rust providers. */
+    check_ownership_growth(svc, 16384, 8);
+    stop_raw_method_server(&sctx, tid);
     cleanup_all(svc);
 }
 
@@ -8403,6 +8445,7 @@ int main(void)
     test_apps_lookup_rejects_mixed_generation_retry(); printf("\n");
     test_collection_ownership_single_envelope();
     test_collection_ownership_default_growth();
+    test_collection_ownership_eighth_retry();
     test_collection_ownership_call(); printf("\n");
     test_collection_ownership_rejects_requests_locally(); printf("\n");
     test_collection_ownership_handler_mistakes(); printf("\n");
