@@ -5994,6 +5994,137 @@ fn test_response_payload_transport_buf_bounds() {
 }
 
 #[test]
+fn test_ownership_expired_deadline_ends_session() {
+    let svc = unique_service("ownership_expired");
+    let method = protocol::METHOD_COLLECTION_OWNERSHIP;
+    let _server = TestServer::start(&svc, method, None);
+    let mut client = RawClient::new_collection_ownership(TEST_RUN_DIR, &svc, client_config());
+    connect_ready(&mut client);
+    let result = client.raw_call_with_retry_until(
+        method,
+        0,
+        super::client::RawCallKind::single(),
+        Instant::now(),
+    );
+    assert!(matches!(result, Err(NipcError::Timeout)));
+    assert_eq!(client.status().state, ClientState::Broken);
+    assert_eq!(client.status().reconnect_count, 0);
+}
+
+#[test]
+fn test_ownership_rejects_batched_requests_before_dispatch() {
+    let svc = unique_service("ownership_batch");
+    let calls = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let observed = calls.clone();
+    let handler = collection_ownership_dispatch(Arc::new(move |_, builder| {
+        observed.fetch_add(1, Ordering::Relaxed);
+        builder.set_header(1, 2000, 1000);
+        true
+    }));
+    let server = TestServer::start_with(
+        &svc,
+        batch_server_config(),
+        protocol::METHOD_COLLECTION_OWNERSHIP,
+        Some(handler),
+        2,
+    );
+    let mut session = UdsSession::connect(TEST_RUN_DIR, &svc, &batch_client_config()).unwrap();
+    let mut req = [0; 128];
+    let len = protocol::encode_ownership_request(
+        &protocol::OwnershipRequest {
+            consumer_id: 1,
+            consumer_name: b"probe",
+            items: &[],
+        },
+        &mut req,
+    )
+    .unwrap();
+    let mut buf = [0; 256];
+    let mut batch = BatchBuilder::new(&mut buf, 2);
+    batch.add(&req[..len]).unwrap();
+    batch.add(&req[..len]).unwrap();
+    let (n, item_count) = batch.finish();
+    let mut hdr = Header {
+        kind: KIND_REQUEST,
+        code: protocol::METHOD_COLLECTION_OWNERSHIP,
+        message_id: 1,
+        flags: FLAG_BATCH,
+        item_count,
+        ..Header::default()
+    };
+    session.send(&mut hdr, &buf[..n]).unwrap();
+    let (resp, payload) = session.receive(&mut buf).unwrap();
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    assert_eq!(resp.transport_status, protocol::STATUS_BAD_ENVELOPE);
+    assert_eq!((resp.flags, resp.item_count, payload.len()), (0, 1, 0));
+    server.events().wait_session_exits(1);
+}
+
+#[test]
+fn test_ownership_rejects_batched_response() {
+    let svc = unique_service("ownership_reply");
+    let mut server = start_raw_session_server(&svc, server_config(), |session, request, _| {
+        let mut buf = [0; 128];
+        let n = protocol::encode_ownership_response(
+            &protocol::OwnershipResponse {
+                provider_instance: 1,
+                lease_ms: 2000,
+                renew_ms: 1000,
+                statuses: &[],
+            },
+            &mut buf,
+        )
+        .unwrap();
+        let mut hdr = Header {
+            kind: KIND_RESPONSE,
+            code: request.code,
+            flags: FLAG_BATCH,
+            item_count: 1,
+            message_id: request.message_id,
+            ..Header::default()
+        };
+        session
+            .send(&mut hdr, &buf[..n])
+            .map_err(|e| format!("send: {e}"))
+    });
+    let mut client = RawClient::new_collection_ownership(TEST_RUN_DIR, &svc, client_config());
+    connect_ready(&mut client);
+    let result = client.call_collection_ownership(&protocol::OwnershipRequest {
+        consumer_id: 1,
+        consumer_name: b"probe",
+        items: &[],
+    });
+    assert_eq!(result.unwrap_err(), NipcError::BadLayout);
+    server.wait();
+}
+
+#[test]
+fn test_terminal_handler_error_closes_session() {
+    let svc = unique_service("terminal_error");
+    let server = TestServer::start(
+        &svc,
+        METHOD_INCREMENT,
+        Some(increment_dispatch(Arc::new(|_| None))),
+    );
+    let mut session = UdsSession::connect(TEST_RUN_DIR, &svc, &client_config()).unwrap();
+    let mut hdr = Header {
+        kind: KIND_REQUEST,
+        code: METHOD_INCREMENT,
+        message_id: 1,
+        item_count: 1,
+        ..Header::default()
+    };
+    session
+        .send(&mut hdr, &[0; INCREMENT_PAYLOAD_SIZE])
+        .unwrap();
+    let mut buf = [0; 128];
+    let (resp, payload) = session.receive(&mut buf).unwrap();
+    assert_eq!(resp.transport_status, STATUS_INTERNAL_ERROR);
+    assert!(payload.is_empty());
+    server.events().wait_session_exits(1);
+}
+
+#[test]
 fn test_call_increment_rejects_malformed_response_envelope_unix() {
     struct Case {
         name: &'static str,

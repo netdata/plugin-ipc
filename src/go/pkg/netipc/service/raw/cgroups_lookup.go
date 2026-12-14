@@ -138,7 +138,7 @@ func (c *Client) CallCgroupsLookupWithTimeout(paths [][]byte, timeoutMs uint32) 
 	if uint64(len(paths)) > uint64(c.maxLogicalLookupItems) {
 		return nil, protocol.ErrOverflow
 	}
-	if err := c.ensureReadyForLogicalLookup(); err != nil {
+	if err := c.ensureReadyForCall(); err != nil {
 		return nil, err
 	}
 
@@ -151,7 +151,7 @@ func (c *Client) CallCgroupsLookupWithTimeout(paths [][]byte, timeoutMs uint32) 
 	var generation uint64
 	haveGeneration := false
 	subcalls := uint32(0)
-	deadline := c.newLookupDeadline(timeoutMs)
+	deadline := c.newCallDeadline(timeoutMs)
 	for {
 		reqCount, reqSize, err := cgroupsLookupNextRequest(paths[start:], c.sessionMaxRequestPayloadBytes())
 		if err != nil {

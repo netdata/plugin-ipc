@@ -118,13 +118,13 @@ impl RawClient {
         if paths.len() > self.max_logical_lookup_items as usize {
             return Err(NipcError::Overflow);
         }
-        self.ensure_ready_for_logical_lookup()?;
+        self.ensure_ready_for_call()?;
 
         let mut raw_items: Vec<Vec<u8>> = Vec::with_capacity(paths.len());
         let mut start = 0usize;
         let mut generation: Option<u64> = None;
         let mut subcalls = 0u32;
-        let deadline = self.lookup_deadline(timeout_ms)?;
+        let deadline = self.call_deadline(timeout_ms)?;
         loop {
             let (req_count, req_size) = match cgroups_lookup_next_request_count(
                 &paths[start..],

@@ -14,6 +14,7 @@ mod client_call;
 mod client_unix;
 #[cfg(windows)]
 mod client_windows;
+mod collection_ownership;
 mod common;
 mod dispatch;
 mod increment;
@@ -35,12 +36,13 @@ pub use cgroups_cache::{
 pub use cgroups_lookup::{CgroupsLookupHandler, cgroups_lookup_dispatch};
 pub use cgroups_snapshot::{SnapshotHandler, snapshot_dispatch, snapshot_max_items};
 pub use client::{ClientAbortHandle, ClientState, ClientStatus, RawClient};
+pub use collection_ownership::{CollectionOwnershipHandler, collection_ownership_dispatch};
 pub use common::LookupLogicalConfig;
 pub use dispatch::{DispatchError, DispatchHandler};
 pub use increment::{IncrementHandler, increment_dispatch};
 #[cfg(test)]
 pub(crate) use server::RunningTestServer;
-pub use server::{ListeningSignal, ManagedServer};
+pub use server::{ListeningSignal, ManagedServer, StopHandle};
 pub use string_reverse::{StringReverseHandler, string_reverse_dispatch};
 
 #[cfg(all(test, any(target_os = "linux", target_os = "freebsd")))]

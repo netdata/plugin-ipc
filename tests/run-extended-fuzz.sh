@@ -5,7 +5,7 @@
 # Fuzz targets are not correctness tests: Go fuzz files build only with the
 # netipc_extended tag and Rust proptests are #[ignore]d, so default test runs
 # skip them. This script runs them with long durations:
-#   - Go: 12 fuzz targets x 60s each
+#   - Go: 14 fuzz targets x 60s each
 #   - C:  standalone fuzz harness with 1MB random data
 #   - Rust: proptest with 100000 cases (via env var)
 #
@@ -69,7 +69,7 @@ fail() {
 }
 
 # ---------------------------------------------------------------------------
-#  Go fuzz targets (12 targets x FUZZTIME seconds each)
+#  Go fuzz targets (14 targets x FUZZTIME seconds each)
 # ---------------------------------------------------------------------------
 
 run_go_fuzz() {
@@ -87,6 +87,8 @@ run_go_fuzz() {
         FuzzDecodeCgroupsLookupResponse
         FuzzDecodeAppsLookupRequest
         FuzzDecodeAppsLookupResponse
+        FuzzDecodeOwnershipRequest
+        FuzzDecodeOwnershipResponse
         FuzzBatchDirDecode
         FuzzBatchItemGet
     )

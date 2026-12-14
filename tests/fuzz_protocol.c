@@ -251,6 +251,59 @@ static int fuzz_one(const uint8_t *data, size_t size) {
         }
     }
 
+    /* --- Collection ownership request --- */
+    {
+        nipc_ownership_req_view_t view;
+        nipc_error_t err = nipc_ownership_req_decode(data, size, &view);
+        if (err == NIPC_OK) {
+            /* Packing is canonical: a request that decodes re-encodes to
+             * the same bytes. Every item of a decoded request must be
+             * readable. */
+            nipc_ownership_req_item_t *items = NULL;
+            if (view.item_count > 0) {
+                items = calloc(view.item_count, sizeof(*items));
+                if (!items)
+                    abort();
+            }
+            for (uint32_t i = 0; i < view.item_count; i++) {
+                if (nipc_ownership_req_item(&view, i, &items[i]) != NIPC_OK)
+                    abort();
+            }
+            nipc_ownership_req_t req = {
+                .consumer_id = view.consumer_id,
+                .consumer_name = view.consumer_name,
+                .items = items,
+                .item_count = view.item_count,
+            };
+            uint8_t *again = malloc(size);
+            size_t again_len = 0;
+            if (!again ||
+                nipc_ownership_req_encode(&req, again, size, &again_len) !=
+                    NIPC_OK ||
+                again_len != size || memcmp(again, data, size) != 0)
+                abort();
+            free(again);
+            free(items);
+        }
+    }
+
+    /* --- Collection ownership response --- */
+    {
+        nipc_ownership_resp_view_t view;
+        nipc_error_t err = nipc_ownership_resp_decode(data, size, &view);
+        if (err == NIPC_OK) {
+            /* Every status of a decoded response must be readable. */
+            uint16_t status;
+            for (uint32_t i = 0; i < view.item_count; i++) {
+                if (nipc_ownership_resp_status(&view, i, &status) != NIPC_OK)
+                    abort();
+            }
+            if (nipc_ownership_resp_status(&view, view.item_count, &status) ==
+                NIPC_OK)
+                abort();
+        }
+    }
+
     /* --- Batch directory decode (try small item counts) --- */
     for (uint32_t count = 1; count <= 4 && count * 8 <= size; count++) {
         nipc_batch_entry_t entries[4];

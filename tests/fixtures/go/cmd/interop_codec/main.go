@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 
 	"github.com/netdata/plugin-ipc/src/go/pkg/netipc/protocol"
+	"github.com/netdata/plugin-ipc/tests/fixtures/go/internal/ownershipfixture"
 )
 
 func writeFile(dir, name string, data []byte) {
@@ -368,6 +369,30 @@ func doEncode(dir string) {
 		total := b.Finish()
 		writeFile(dir, "apps_lookup_resp_empty.bin", buf[:total])
 	}
+
+	// COLLECTION_OWNERSHIP request and response, with and without items.
+	for name, req := range map[string]*protocol.OwnershipRequest{
+		"ownership_req.bin":       ownershipfixture.Request(),
+		"ownership_req_empty.bin": ownershipfixture.Probe(),
+	} {
+		buf := make([]byte, 4096)
+		n, err := protocol.EncodeOwnershipRequest(req, buf)
+		if err != nil {
+			panic(err)
+		}
+		writeFile(dir, name, buf[:n])
+	}
+	for name, probe := range map[string]bool{
+		"ownership_resp.bin":       false,
+		"ownership_resp_empty.bin": true,
+	} {
+		buf := make([]byte, 4096)
+		n, err := protocol.EncodeOwnershipResponse(ownershipfixture.Response(probe), buf)
+		if err != nil {
+			panic(err)
+		}
+		writeFile(dir, name, buf[:n])
+	}
 }
 
 func doDecode(dir string) bool {
@@ -631,6 +656,24 @@ func doDecode(dir string) bool {
 			c.check(item.Status == protocol.PidLookupOversizedItem, "apps_lookup oversized_item status")
 			c.check(item.Pid == 1239, "apps_lookup oversized_item pid")
 			c.check(item.Comm.Len() == 0, "apps_lookup oversized_item comm")
+		}
+	}
+
+	for _, file := range []string{"ownership_req.bin", "ownership_req_empty.bin"} {
+		view, err := protocol.DecodeOwnershipRequest(readFile(dir, file))
+		c.check(err == nil, "decode "+file)
+		if err == nil {
+			cerr := ownershipfixture.CheckRequest(view)
+			c.check(cerr == nil, fmt.Sprintf("%s content: %v", file, cerr))
+			c.check((file == "ownership_req_empty.bin") == (view.ItemCount == 0), file+" item count")
+		}
+	}
+	for file, probe := range map[string]bool{"ownership_resp.bin": false, "ownership_resp_empty.bin": true} {
+		view, err := protocol.DecodeOwnershipResponse(readFile(dir, file))
+		c.check(err == nil, "decode "+file)
+		if err == nil {
+			cerr := ownershipfixture.CheckResponse(view, probe)
+			c.check(cerr == nil, fmt.Sprintf("%s content: %v", file, cerr))
 		}
 	}
 

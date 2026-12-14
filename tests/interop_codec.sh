@@ -78,6 +78,7 @@ FILES="${FILES} apps_lookup_req.bin apps_lookup_req_empty.bin"
 FILES="${FILES} apps_lookup_resp_known_full.bin apps_lookup_resp_known_retry.bin apps_lookup_resp_known_permanent.bin"
 FILES="${FILES} apps_lookup_resp_known_host_root.bin apps_lookup_resp_unknown_pid.bin apps_lookup_resp_empty.bin"
 FILES="${FILES} apps_lookup_resp_payload_exceeded.bin apps_lookup_resp_oversized_item.bin"
+FILES="${FILES} ownership_req.bin ownership_req_empty.bin ownership_resp.bin ownership_resp_empty.bin"
 
 # --- Encode with all three ---
 echo ""

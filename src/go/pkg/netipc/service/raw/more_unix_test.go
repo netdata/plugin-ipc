@@ -773,8 +773,8 @@ func TestUnixCallWithRetryCapsOverflowGrowthRetries(t *testing.T) {
 	if !errors.Is(err, protocol.ErrOverflow) {
 		t.Fatalf("callWithRetry growth-cap error = %v, want ErrOverflow", err)
 	}
-	if attempts != 8 {
-		t.Fatalf("callWithRetry growth-cap attempts = %d, want 8", attempts)
+	if attempts != 9 || client.reconnectCount != 8 {
+		t.Fatalf("got %d attempts, %d reconnects, want initial attempt plus 8 retries", attempts, client.reconnectCount)
 	}
 	if client.state != StateBroken {
 		t.Fatalf("callWithRetry growth-cap state = %d, want StateBroken", client.state)

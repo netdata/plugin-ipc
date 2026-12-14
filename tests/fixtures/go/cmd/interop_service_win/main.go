@@ -14,6 +14,8 @@ import (
 	appslookup "github.com/netdata/plugin-ipc/src/go/pkg/netipc/service/apps_lookup"
 	cgroupslookup "github.com/netdata/plugin-ipc/src/go/pkg/netipc/service/cgroups_lookup"
 	cgroups "github.com/netdata/plugin-ipc/src/go/pkg/netipc/service/cgroups_snapshot"
+	ownership "github.com/netdata/plugin-ipc/src/go/pkg/netipc/service/collection_ownership"
+	"github.com/netdata/plugin-ipc/tests/fixtures/go/internal/ownershipfixture"
 )
 
 const (
@@ -376,6 +378,54 @@ func runCgroupsMixedServer(runDir, service string) int {
 	)
 }
 
+func ownershipConfig() ownership.ClientConfig {
+	profiles := detectProfiles()
+	return ownership.ClientConfig{
+		SupportedProfiles:       profiles,
+		PreferredProfiles:       profiles,
+		MaxRequestPayloadBytes:  4096,
+		MaxRequestBatchItems:    1,
+		MaxResponsePayloadBytes: 4096,
+		AuthToken:               authToken,
+	}
+}
+
+func runOwnershipServer(runDir, service string) int {
+	handler := ownership.Handler{Handle: ownershipfixture.Handle}
+	return runLookupServer(
+		ownership.NewServerWithWorkers(runDir, service, ownership.ServerConfig(ownershipConfig()), handler, 2),
+	)
+}
+
+// runOwnershipClient sends the fixture request, then the probe, and checks
+// both answers.
+func runOwnershipClient(runDir, service string) int {
+	client := ownership.NewClient(runDir, service, ownershipConfig())
+	defer client.Close()
+	client.Refresh()
+	if !client.Ready() {
+		fmt.Fprintf(os.Stderr, "ownership client: not ready\n")
+		return 1
+	}
+	for _, probe := range []bool{false, true} {
+		req := ownershipfixture.Request()
+		if probe {
+			req = ownershipfixture.Probe()
+		}
+		view, err := client.Call(req)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "ownership client: call (probe=%v) failed: %v\n", probe, err)
+			return 1
+		}
+		if err := ownershipfixture.CheckResponse(view, probe); err != nil {
+			fmt.Fprintf(os.Stderr, "ownership client: response (probe=%v): %v\n", probe, err)
+			return 1
+		}
+	}
+	fmt.Println("PASS")
+	return 0
+}
+
 func largeLookupPids(count int) []uint32 {
 	pids := make([]uint32, count)
 	var pid uint32 = 100000
@@ -655,7 +705,7 @@ func runClient(runDir, service string) int {
 
 func main() {
 	if len(os.Args) != 4 {
-		fmt.Fprintf(os.Stderr, "Usage: %s <server|client|apps-server|apps-client|cgroups-server|cgroups-client|apps-mixed-server|apps-mixed-client|cgroups-mixed-server|cgroups-mixed-client> <run_dir> <service_name>\n", os.Args[0])
+		fmt.Fprintf(os.Stderr, "Usage: %s <server|client|apps-server|apps-client|cgroups-server|cgroups-client|apps-mixed-server|apps-mixed-client|cgroups-mixed-server|cgroups-mixed-client|ownership-server|ownership-client> <run_dir> <service_name>\n", os.Args[0])
 		os.Exit(1)
 	}
 
@@ -685,6 +735,10 @@ func main() {
 		rc = runCgroupsMixedServer(runDir, service)
 	case "cgroups-mixed-client":
 		rc = runCgroupsMixedClient(runDir, service)
+	case "ownership-server":
+		rc = runOwnershipServer(runDir, service)
+	case "ownership-client":
+		rc = runOwnershipClient(runDir, service)
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown mode: %s\n", mode)
 		rc = 1

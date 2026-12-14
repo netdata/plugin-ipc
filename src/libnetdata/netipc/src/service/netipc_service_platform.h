@@ -25,6 +25,7 @@ enum {
 void *nipc_service_platform_malloc(size_t size, int fault_site);
 void *nipc_service_platform_calloc(size_t count, size_t size, int fault_site);
 uint64_t nipc_service_platform_monotonic_ms(void);
+const nipc_service_common_client_ops_t *nipc_service_platform_client_ops(void);
 
 bool nipc_service_platform_ensure_client_send_buffer(nipc_client_ctx_t *ctx,
                                                      size_t need);

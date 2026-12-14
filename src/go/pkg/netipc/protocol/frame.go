@@ -45,11 +45,12 @@ const (
 	CodeHelloAck uint16 = 2
 
 	// Method codes.
-	MethodIncrement       uint16 = 1
-	MethodCgroupsSnapshot uint16 = 2
-	MethodStringReverse   uint16 = 3
-	MethodCgroupsLookup   uint16 = 4
-	MethodAppsLookup      uint16 = 5
+	MethodIncrement           uint16 = 1
+	MethodCgroupsSnapshot     uint16 = 2
+	MethodStringReverse       uint16 = 3
+	MethodCgroupsLookup       uint16 = 4
+	MethodAppsLookup          uint16 = 5
+	MethodCollectionOwnership uint16 = 6
 
 	// Profile bits.
 	ProfileBaseline    uint32 = 0x01

@@ -6,6 +6,9 @@
 //!
 //! Returns 0 on success, 1 on failure.
 
+#[path = "../../../../../tests/fixtures/rust/src/ownership_fixture.rs"]
+mod ownership_fixture;
+
 use netipc::protocol::*;
 use std::fs;
 use std::path::Path;
@@ -441,6 +444,32 @@ fn do_encode(dir: &str) {
         let total = b.finish().unwrap();
         write_file(dir, "apps_lookup_resp_empty.bin", &buf[..total]);
     }
+
+    // 12. COLLECTION_OWNERSHIP request and response variants
+    {
+        let mut buf = [0u8; 8192];
+        let req = ownership_fixture::request();
+        let total = encode_ownership_request(&req, &mut buf).unwrap();
+        write_file(dir, "ownership_req.bin", &buf[..total]);
+
+        let probe = ownership_fixture::probe();
+        let total = encode_ownership_request(&probe, &mut buf).unwrap();
+        write_file(dir, "ownership_req_empty.bin", &buf[..total]);
+
+        for (name, statuses) in [
+            ("ownership_resp.bin", &ownership_fixture::STATUSES[..]),
+            ("ownership_resp_empty.bin", &[]),
+        ] {
+            let resp = OwnershipResponse {
+                provider_instance: ownership_fixture::PROVIDER_INSTANCE,
+                lease_ms: ownership_fixture::LEASE_MS,
+                renew_ms: ownership_fixture::RENEW_MS,
+                statuses,
+            };
+            let total = encode_ownership_response(&resp, &mut buf).unwrap();
+            write_file(dir, name, &buf[..total]);
+        }
+    }
 }
 
 fn do_decode(dir: &str) -> bool {
@@ -772,6 +801,30 @@ fn do_decode(dir: &str) -> bool {
                 item.comm.as_bytes().is_empty(),
                 "apps_lookup oversized_item comm",
             );
+        }
+    }
+
+    // 12. COLLECTION_OWNERSHIP request and response variants
+    for (name, item_count) in [("ownership_req.bin", 6), ("ownership_req_empty.bin", 0)] {
+        let data = read_file(dir, name);
+        let view = OwnershipRequestView::decode(&data);
+        c.check(view.is_ok(), &format!("decode {name}"));
+        if let Ok(v) = view {
+            c.check(v.item_count == item_count, &format!("{name} item_count"));
+            let checked = ownership_fixture::check_request(&v);
+            c.check(checked.is_ok(), &format!("{name} fields: {checked:?}"));
+        }
+    }
+    for (name, probe) in [
+        ("ownership_resp.bin", false),
+        ("ownership_resp_empty.bin", true),
+    ] {
+        let data = read_file(dir, name);
+        let view = OwnershipResponseView::decode(&data);
+        c.check(view.is_ok(), &format!("decode {name}"));
+        if let Ok(v) = view {
+            let checked = ownership_fixture::check_response(&v, probe);
+            c.check(checked.is_ok(), &format!("{name} fields: {checked:?}"));
         }
     }
 

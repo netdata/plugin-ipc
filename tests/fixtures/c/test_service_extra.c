@@ -443,6 +443,10 @@ static void test_lookup_remaining_timeout_helpers(void)
     check("cgroups lookup remaining timeout reports abort",
           nipc_cgroups_lookup_remaining_timeout_for_tests(&client, 1, &timeout)
           == NIPC_ERR_ABORTED);
+    check("collection ownership remaining timeout reports abort",
+          nipc_collection_ownership_remaining_timeout_for_tests(&client, 1,
+                                                                &timeout)
+          == NIPC_ERR_ABORTED);
 
     nipc_client_clear_abort(&client);
     check("apps lookup remaining timeout reports expired deadline",
@@ -451,6 +455,14 @@ static void test_lookup_remaining_timeout_helpers(void)
     check("cgroups lookup remaining timeout reports expired deadline",
           nipc_cgroups_lookup_remaining_timeout_for_tests(&client, 0, &timeout)
           == NIPC_ERR_TIMEOUT);
+    check("collection ownership remaining timeout reports expired deadline",
+          nipc_collection_ownership_remaining_timeout_for_tests(&client, 0,
+                                                                &timeout)
+          == NIPC_ERR_TIMEOUT);
+    check("collection ownership remaining timeout reports time left",
+          nipc_collection_ownership_remaining_timeout_for_tests(
+              &client, UINT64_MAX, &timeout) == NIPC_OK &&
+          timeout == UINT32_MAX);
 
     nipc_client_close(&client);
 }

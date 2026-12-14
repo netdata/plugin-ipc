@@ -316,14 +316,14 @@ func (s *Server) handleServerRequest(
 			)
 		}
 		respHdr.TransportStatus = protocol.StatusLimitExceeded
-		return respHdr, responseLen, true
 	case errors.Is(dispatchErr, errHandlerFailed):
 		respHdr.TransportStatus = protocol.StatusInternalError
 	default:
 		respHdr.TransportStatus = protocol.StatusBadEnvelope
 	}
 
-	return respHdr, responseLen, false
+	// All dispatch errors are terminal once the error response is sent.
+	return respHdr, responseLen, true
 }
 
 func (s *Server) dispatchServerResponse(
@@ -332,6 +332,9 @@ func (s *Server) dispatchServerResponse(
 	respBuf []byte,
 	itemRespBuf []byte,
 ) (int, bool, error) {
+	if hdr.Code == protocol.MethodCollectionOwnership && !validOwnershipEnvelope(hdr, len(payload)) {
+		return 0, false, protocol.ErrBadLayout
+	}
 	isBatch := (hdr.Flags&protocol.FlagBatch != 0) && hdr.ItemCount >= 1
 	if !isBatch {
 		responseLen, err := s.dispatchSingle(hdr.Code, payload, respBuf)

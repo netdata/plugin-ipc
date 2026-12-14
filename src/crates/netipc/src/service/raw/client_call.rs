@@ -20,18 +20,19 @@ impl RawClient {
         call: RawCallKind,
         timeout_ms: u32,
     ) -> Result<ClientResponseRef, NipcError> {
-        if self.state != ClientState::Ready {
-            self.error_count += 1;
-            return Err(NipcError::NotReady);
-        }
-        if self.abort_requested() {
-            self.disconnect();
-            self.state = ClientState::Broken;
-            self.error_count += 1;
-            return Err(NipcError::Aborted);
-        }
+        let deadline = self.call_deadline(timeout_ms)?;
+        self.raw_call_with_retry_until(method_code, req_len, call, deadline)
+    }
 
-        self.begin_op(timeout_ms);
+    pub(super) fn raw_call_with_retry_until(
+        &mut self,
+        method_code: u16,
+        req_len: usize,
+        call: RawCallKind,
+        deadline: std::time::Instant,
+    ) -> Result<ClientResponseRef, NipcError> {
+        self.ensure_ready_for_call()?;
+        self.op_deadline = deadline;
 
         let mut overflow_retries = 0u32;
         loop {
@@ -79,6 +80,11 @@ impl RawClient {
 
                     self.disconnect();
                     self.state = ClientState::Broken;
+                    if overflow_retries >= 8 {
+                        self.error_count += 1;
+                        return Err(first_err);
+                    }
+                    overflow_retries += 1;
                     self.state = self.try_connect();
                     if self.state != ClientState::Ready {
                         self.error_count += 1;
@@ -91,14 +97,6 @@ impl RawClient {
                         && self.transport_config.max_request_payload_bytes <= prev_cfg_req
                         && self.transport_config.max_response_payload_bytes <= prev_cfg_resp
                     {
-                        self.disconnect();
-                        self.state = ClientState::Broken;
-                        self.error_count += 1;
-                        return Err(first_err);
-                    }
-
-                    overflow_retries += 1;
-                    if overflow_retries >= 8 {
                         self.disconnect();
                         self.state = ClientState::Broken;
                         self.error_count += 1;
@@ -150,6 +148,10 @@ impl RawClient {
             return Err(NipcError::BadLayout);
         }
         if resp_hdr.message_id != hdr.message_id {
+            return Err(NipcError::BadLayout);
+        }
+
+        if !super::collection_ownership::valid_envelope(&resp_hdr, response.len) {
             return Err(NipcError::BadLayout);
         }
 

@@ -38,6 +38,69 @@ func TestServerUnsupportedMethodResponse(t *testing.T) {
 	}
 }
 
+func TestOwnershipRequiresSingleEnvelope(t *testing.T) {
+	var req [128]byte
+	n, err := protocol.EncodeOwnershipRequest(&protocol.OwnershipRequest{
+		ConsumerID: 1, ConsumerName: []byte("probe"),
+	}, req[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var batch [256]byte
+	var b protocol.BatchBuilder
+	b.Reset(batch[:], 2)
+	for range 2 {
+		if err := b.Add(req[:n]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, _ := b.Finish()
+	s := &Server{
+		expectedMethodCode: protocol.MethodCollectionOwnership,
+		handler: CollectionOwnershipDispatch(func(*protocol.OwnershipRequestView, *protocol.OwnershipBuilder) bool {
+			t.Error("ownership handler ran on an invalid envelope")
+			return false
+		}),
+	}
+	for name, tc := range map[string]struct {
+		flags   uint16
+		count   uint32
+		payload []byte
+	}{
+		"batch":       {protocol.FlagBatch, 2, batch[:m]},
+		"batch flag":  {protocol.FlagBatch, 1, req[:n]},
+		"wrong count": {0, 0, req[:n]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			length, err := checkedLookupU32(len(tc.payload))
+			if err != nil {
+				t.Fatal(err)
+			}
+			hdr := protocol.Header{Kind: protocol.KindRequest, Code: protocol.MethodCollectionOwnership,
+				Flags: tc.flags, ItemCount: tc.count, PayloadLen: length}
+			resp, size, closeSession := s.handleServerRequest(hdr, tc.payload, make([]byte, 256), make([]byte, 256), 256)
+			if resp.TransportStatus != protocol.StatusBadEnvelope || resp.Flags != 0 || resp.ItemCount != 1 || size != 0 || !closeSession {
+				t.Fatalf("response %+v, size %d, close %v", resp, size, closeSession)
+			}
+		})
+	}
+}
+
+func TestServerClosesOnTerminalDispatchError(t *testing.T) {
+	for err, status := range map[error]uint16{
+		protocol.ErrBadLayout: protocol.StatusBadEnvelope,
+		errHandlerFailed:      protocol.StatusInternalError,
+	} {
+		s := &Server{expectedMethodCode: protocol.MethodIncrement,
+			handler: func([]byte, []byte) (int, error) { return 0, err }}
+		hdr := protocol.Header{Kind: protocol.KindRequest, Code: protocol.MethodIncrement, ItemCount: 1}
+		resp, size, closeSession := s.handleServerRequest(hdr, nil, nil, nil, 64)
+		if resp.TransportStatus != status || size != 0 || !closeSession {
+			t.Errorf("%v: response %+v, size %d, close %v", err, resp, size, closeSession)
+		}
+	}
+}
+
 func TestServerResponseEncodingAndDispatchGuards(t *testing.T) {
 	hdr := protocol.Header{
 		Kind:      protocol.KindRequest,

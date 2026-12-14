@@ -50,6 +50,7 @@ Examples of service kinds:
 - `cgroups-snapshot`
 - `cgroups-lookup`
 - `apps-lookup`
+- `collection-ownership`
 - `ip-to-asn`
 - `pid-traffic`
 
@@ -163,6 +164,7 @@ Relevant specs:
 - [docs/codec-cgroups-snapshot.md](docs/codec-cgroups-snapshot.md)
 - [docs/codec-cgroups-lookup.md](docs/codec-cgroups-lookup.md)
 - [docs/codec-apps-lookup.md](docs/codec-apps-lookup.md)
+- [docs/codec-collection-ownership.md](docs/codec-collection-ownership.md)
 
 ### Level 2: Typed API
 

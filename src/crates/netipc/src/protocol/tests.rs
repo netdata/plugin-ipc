@@ -1107,6 +1107,37 @@ mod proptests {
     use super::*;
     use proptest::prelude::*;
 
+    /// A valid request with a RENEW and a RELEASE item, as mutation seed.
+    fn ownership_fuzz_request() -> Vec<u8> {
+        let items = [
+            OwnershipRequestItem {
+                intent: OWNERSHIP_INTENT_RENEW,
+                flags: OWNERSHIP_FLAG_COLLECTING,
+                node_id: [7; OWNERSHIP_NODE_ID_SIZE],
+                group: b"dc1",
+                unit: b"snmp:10.0.0.1",
+                module: b"snmp",
+                job: b"core-switch",
+            },
+            OwnershipRequestItem {
+                intent: OWNERSHIP_INTENT_RELEASE,
+                unit: b"k8s:a",
+                module: b"k8s",
+                job: b"local",
+                ..OwnershipRequestItem::default()
+            },
+        ];
+        let req = OwnershipRequest {
+            consumer_id: 9,
+            consumer_name: b"fuzz",
+            items: &items,
+        };
+        let mut buf = vec![0u8; 512];
+        let n = encode_ownership_request(&req, &mut buf).unwrap();
+        buf.truncate(n);
+        buf
+    }
+
     // Arbitrary bytes -- no decode path may panic on any input.
 
     proptest! {
@@ -1216,6 +1247,83 @@ mod proptests {
                     }
                 }
                 let _ = view.item(view.item_count);
+            }
+        }
+
+        #[test]
+        #[ignore = "fuzz: run by tests/run-extended-fuzz.sh"]
+        fn decode_ownership_request_never_panics(data: Vec<u8>) {
+            let result = OwnershipRequestView::decode(&data);
+            if let Ok(view) = result {
+                let limit = view.item_count.min(64);
+                for i in 0..limit {
+                    let _ = view.item(i);
+                }
+                let _ = view.item(view.item_count);
+            }
+        }
+
+        #[test]
+        #[ignore = "fuzz: run by tests/run-extended-fuzz.sh"]
+        fn decode_ownership_response_never_panics(data: Vec<u8>) {
+            let result = OwnershipResponseView::decode(&data);
+            if let Ok(view) = result {
+                let limit = view.item_count.min(64);
+                for i in 0..limit {
+                    let _ = view.status(i);
+                }
+                let _ = view.status(view.item_count);
+            }
+        }
+
+        // Mutations of a valid request: no decode or dispatch path may
+        // panic, and packing is canonical, so every accepted request
+        // re-encodes to the same bytes.
+        #[test]
+        #[ignore = "fuzz: run by tests/run-extended-fuzz.sh"]
+        fn mutated_ownership_request_is_canonical(
+            flips in proptest::collection::vec((any::<usize>(), any::<u8>()), 1..8),
+            cut in any::<usize>(),
+        ) {
+            let mut data = ownership_fuzz_request();
+            for (pos, value) in flips {
+                let len = data.len();
+                data[pos % len] = value;
+            }
+            if cut % 4 == 0 {
+                data.truncate(cut % (data.len() + 1));
+            }
+            let mut resp = vec![0u8; 4096];
+            let _ = dispatch_collection_ownership(&data, &mut resp, |req, builder| {
+                builder.set_header(1, 2, 1);
+                for i in 0..req.item_count {
+                    let _ = builder.set_status(i, OWNERSHIP_STATUS_PENDING);
+                }
+                true
+            });
+            if let Ok(view) = OwnershipRequestView::decode(&data) {
+                let items: Vec<OwnershipRequestItem<'_>> = (0..view.item_count)
+                    .map(|i| {
+                        let item = view.item(i).unwrap();
+                        OwnershipRequestItem {
+                            intent: item.intent,
+                            flags: item.flags,
+                            node_id: item.node_id,
+                            group: item.group.as_bytes(),
+                            unit: item.unit.as_bytes(),
+                            module: item.module.as_bytes(),
+                            job: item.job.as_bytes(),
+                        }
+                    })
+                    .collect();
+                let req = OwnershipRequest {
+                    consumer_id: view.consumer_id,
+                    consumer_name: view.consumer_name.as_bytes(),
+                    items: &items,
+                };
+                let mut buf = vec![0u8; data.len()];
+                prop_assert_eq!(encode_ownership_request(&req, &mut buf), Ok(data.len()));
+                prop_assert_eq!(buf, data);
             }
         }
 

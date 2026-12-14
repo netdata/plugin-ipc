@@ -39,7 +39,7 @@ func (c *Client) SetLookupLogicalConfig(config LookupLogicalConfig) {
 	c.maxLogicalLookupResponseBytes = config.MaxResponseBytes
 }
 
-func (c *Client) ensureReadyForLogicalLookup() error {
+func (c *Client) ensureReadyForCall() error {
 	if c.state != StateReady {
 		c.errorCount++
 		return protocol.ErrNotReady
@@ -106,8 +106,8 @@ func (c *Client) ensureLookupRequestCapacity(required int, deadline int64) error
 	return nil
 }
 
-// newLookupDeadline returns the lookup deadline in monotime nanoseconds.
-func (c *Client) newLookupDeadline(timeoutMs uint32) int64 {
+// newCallDeadline returns the call deadline in monotime nanoseconds.
+func (c *Client) newCallDeadline(timeoutMs uint32) int64 {
 	return monotime.After(time.Duration(c.resolvedCallTimeout(timeoutMs)) * time.Millisecond)
 }
 

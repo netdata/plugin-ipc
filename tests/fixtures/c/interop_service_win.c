@@ -8,12 +8,17 @@
  *
  *   interop_service_win client <run_dir> <service_name>
  *     Connects, performs a snapshot call, verifies results, prints PASS/FAIL.
+ *
+ *   interop_service_win ownership-server|ownership-client <run_dir> <service_name>
+ *     Typed collection-ownership server and client over the shared fixture
+ *     request (interop_ownership.h).
  */
 
 #if defined(_WIN32) || defined(__MSYS__)
 
 #include "netipc/netipc_service.h"
 #include "test_sync.h"
+#include "interop_ownership.h"
 #include "netipc/netipc_protocol.h"
 #include "netipc/netipc_named_pipe.h"
 #include "netipc/netipc_win_shm.h"
@@ -434,6 +439,43 @@ static int run_apps_server(const char *run_dir, const char *service)
     return 0;
 }
 
+static nipc_server_config_t ownership_server_config(void)
+{
+    uint32_t profiles = detect_profiles();
+    return (nipc_server_config_t){
+        .supported_profiles         = profiles,
+        .preferred_profiles         = profiles,
+        .max_request_payload_bytes  = 4096,
+        .max_request_batch_items    = 1,
+        .max_response_payload_bytes = 4096,
+        .auth_token                 = AUTH_TOKEN,
+    };
+}
+
+static int run_ownership_server(const char *run_dir, const char *service)
+{
+    nipc_server_config_t scfg = ownership_server_config();
+    nipc_collection_ownership_service_handler_t handler = {
+        .handle = ownership_fixture_handle,
+        .user = NULL,
+    };
+
+    nipc_managed_server_t server;
+    nipc_error_t err = nipc_server_init_collection_ownership(
+        &server, run_dir, service, &scfg, 8, &handler);
+    if (err != NIPC_OK) {
+        fprintf(stderr, "ownership server init failed: %d\n", err);
+        return 1;
+    }
+
+    printf("READY\n");
+    fflush(stdout);
+
+    nipc_server_run(&server);
+    nipc_server_destroy(&server);
+    return 0;
+}
+
 static int run_cgroups_lookup_server(const char *run_dir, const char *service)
 {
     nipc_server_config_t scfg = lookup_server_config();
@@ -563,6 +605,47 @@ static int run_apps_client(const char *run_dir, const char *service)
 
     nipc_client_close(&client);
     free(pids);
+    printf("%s\n", ok ? "PASS" : "FAIL");
+    return ok ? 0 : 1;
+}
+
+static int run_ownership_client(const char *run_dir, const char *service)
+{
+    uint32_t profiles = detect_profiles();
+    nipc_client_config_t ccfg = {
+        .supported_profiles         = profiles,
+        .preferred_profiles         = profiles,
+        .max_request_payload_bytes  = 4096,
+        .max_request_batch_items    = 1,
+        .max_response_payload_bytes = 4096,
+        .auth_token                 = AUTH_TOKEN,
+    };
+    nipc_client_ctx_t client;
+    nipc_client_init(&client, run_dir, service, &ccfg);
+    if (!wait_client_ready(&client)) {
+        fprintf(stderr, "ownership client: not ready\n");
+        nipc_client_close(&client);
+        return 1;
+    }
+
+    int ok = 1;
+    for (int probe = 0; ok && probe <= 1; probe++) {
+        nipc_ownership_req_t req = ownership_fixture_request(probe != 0);
+        nipc_ownership_resp_view_t view;
+        nipc_error_t err =
+            nipc_client_call_collection_ownership(&client, &req, &view);
+        if (err != NIPC_OK) {
+            fprintf(stderr, "ownership client: call %d failed: %d\n",
+                    probe + 1, err);
+            ok = 0;
+        } else if (!ownership_fixture_check_response(&view, probe != 0)) {
+            fprintf(stderr, "ownership client: call %d bad response\n",
+                    probe + 1);
+            ok = 0;
+        }
+    }
+
+    nipc_client_close(&client);
     printf("%s\n", ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;
 }
@@ -834,7 +917,7 @@ static int run_client(const char *run_dir, const char *service)
 int main(int argc, char **argv)
 {
     if (argc != 4) {
-        fprintf(stderr, "Usage: %s <server|client|apps-server|apps-client|cgroups-server|cgroups-client|apps-mixed-server|apps-mixed-client|cgroups-mixed-server|cgroups-mixed-client> <run_dir> <service_name>\n",
+        fprintf(stderr, "Usage: %s <server|client|apps-server|apps-client|cgroups-server|cgroups-client|apps-mixed-server|apps-mixed-client|cgroups-mixed-server|cgroups-mixed-client|ownership-server|ownership-client> <run_dir> <service_name>\n",
                 argv[0]);
         return 1;
     }
@@ -863,6 +946,10 @@ int main(int argc, char **argv)
         return run_cgroups_mixed_server(run_dir, service);
     } else if (strcmp(mode, "cgroups-mixed-client") == 0) {
         return run_cgroups_mixed_client(run_dir, service);
+    } else if (strcmp(mode, "ownership-server") == 0) {
+        return run_ownership_server(run_dir, service);
+    } else if (strcmp(mode, "ownership-client") == 0) {
+        return run_ownership_client(run_dir, service);
     } else {
         fprintf(stderr, "Unknown mode: %s\n", mode);
         return 1;
