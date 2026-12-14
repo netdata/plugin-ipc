@@ -295,6 +295,9 @@ func (c *Client) transportReceiveWithControl(timeoutMs uint32, abortCh <-chan st
 				if c.session == nil || !pipePeerDisconnected(c.session) {
 					continue
 				}
+				if controlErr := checkFinalShmRead(abortCh, timeoutMs, deadline); controlErr != nil {
+					return protocol.Header{}, nil, controlErr
+				}
 				// The server may have published its final reply between the idle
 				// slice and the close. Consume it before reporting disconnection.
 				mlen, err = c.shm.WinShmTryReceive(scratch)

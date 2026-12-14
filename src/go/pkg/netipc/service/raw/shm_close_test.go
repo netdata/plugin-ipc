@@ -47,3 +47,50 @@ func TestShmReplyBeforePeerClose(t *testing.T) {
 		})
 	}
 }
+
+// A valid reply sent during shutdown cannot revive an aborted or expired call.
+func TestShmCloseRespectsCallControls(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		abort bool
+		want  error
+	}{
+		{"abort", true, protocol.ErrAborted},
+		{"deadline", false, protocol.ErrTimeout},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entered, release := make(chan struct{}), make(chan struct{})
+			server, client := newShmClosePair(t, func(_, resp []byte) (int, error) {
+				close(entered)
+				waitClosed(release, "client idle slice")
+				return protocol.IncrementEncode(42, resp), nil
+			})
+			if client.shm == nil {
+				t.Fatal("expected an SHM session")
+			}
+			hdr := protocol.Header{Kind: protocol.KindRequest, Code: protocol.MethodIncrement, ItemCount: 1, MessageID: 1}
+			var req [protocol.IncrementPayloadSize]byte
+			protocol.IncrementEncode(41, req[:])
+			if err := client.transportSend(&hdr, req[:], 1000); err != nil {
+				t.Fatal(err)
+			}
+			waitClosed(entered, "handler entry")
+			client.beforeShmProbe = func() {
+				if tc.abort {
+					client.Abort()
+				}
+				server.Stop()
+				close(release)
+				waitSessionExits(server, 1)
+			}
+			timeoutMs := uint32(10)
+			if tc.abort {
+				timeoutMs = uint32(testWaitLimit.Milliseconds())
+			}
+			_, _, err := client.transportReceiveWithControl(timeoutMs, client.abortSignal())
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("got %v after close, want %v", err, tc.want)
+			}
+		})
+	}
+}

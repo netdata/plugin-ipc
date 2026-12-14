@@ -4,7 +4,7 @@
 
 Status: in-progress
 
-Sub-state: Reproduced on merged main. Two commits requested for one follow-up to #21.
+Sub-state: Reproduced on merged main. The review tests and tracking remain separate from the SHM implementation.
 
 ## Requirements
 
@@ -110,7 +110,7 @@ On 2026-12-14 the user approved (1) a separate tested draft PR for the nonblocki
 
 ## Plan
 
-Follow the two commits in the gate. Retain the successful baseline behavior and the closed, empty-slot result.
+Keep the two work items separate and commit any verified review correction independently. Retain the successful baseline behavior and the closed, empty-slot result.
 
 ## Execution Log
 
@@ -127,6 +127,13 @@ Follow the two commits in the gate. Retain the successful baseline behavior and 
 - The user approved removing only this run's Debian directory and disposable local builds and overlay
   after validation, retaining the logs and leaving prior caches and the HA lab intact.
 
+- Independent review of da10b8c found two gaps. The client could accept a reply
+  after cancellation or expiry during the idle slice, and the SHM specs described
+  an unconditional disconnect. Reproduced late success on Linux with a handler
+  that returned during shutdown. Added the control checks to all six paths.
+  The abort and expiry regressions then returned the expected errors. Clarified
+  both transport specs. This correction precedes the remaining #21 tests.
+
 ## Validation
 
 - Linux amd64. All three Go status cases failed with disconnected before the repair and passed afterward.
@@ -137,7 +144,7 @@ Follow the two commits in the gate. Retain the successful baseline behavior and 
 - Real service exchanges on Linux with the #23 runner at ad8201b passed 27/27 each on baseline and SHM.
   The runner is external to this change.
 - macOS arm64 passed 25/25 CTests, Rust tests, Go race tests, UDS, service, cache and codec interop.
-  Windows and FreeBSD Go packages cross-compiled. Native Windows testing runs in upstream CI.
+  Windows and FreeBSD Go packages cross-compiled. Windows CI covers native C and Go and cross-language interop. The Windows Rust unit cases were compile-checked only.
   No native FreeBSD host was available.
 - Reviewed all six client probes and both server teardown paths. The final receive is confined to the
   idle and disconnected case. C uses inline copy and consumption helpers. Rust specializes the two paths.

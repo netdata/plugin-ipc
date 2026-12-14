@@ -124,6 +124,11 @@ static nipc_error_t transport_receive(nipc_client_ctx_t *ctx,
                 if (!nipc_service_win_peer_disconnected(&ctx->session))
                     continue;
 
+                if (nipc_service_common_client_abort_requested(ctx))
+                    return NIPC_ERR_ABORTED;
+                if (timeout_ms != 0 && nipc_service_platform_monotonic_ms() >= deadline)
+                    return NIPC_ERR_TIMEOUT;
+
                 /* The server can publish its reply before closing the session. */
                 serr = nipc_win_shm_try_receive_response(ctx->shm, buf, buf_size, &msg_len);
                 if (serr == NIPC_WIN_SHM_ERR_TIMEOUT)

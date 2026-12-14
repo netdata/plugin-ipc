@@ -496,6 +496,7 @@ fn receive_posix_shm_with_control(
             Ok(mlen) => return Ok(mlen),
             Err(ShmError::Timeout) => {
                 if peer_gone() {
+                    receive_wait_slice_ms(deadline, abort)?;
                     // The peer may have published a response after the idle wait.
                     return shm
                         .receive_once(scratch)
@@ -547,6 +548,7 @@ fn receive_win_shm_with_control(
             Ok(mlen) => return Ok(mlen),
             Err(WinShmError::Timeout) => {
                 if peer_gone() {
+                    receive_wait_slice_ms(deadline, abort)?;
                     // The peer may have published a response after the idle wait.
                     return shm
                         .receive_once(scratch)
@@ -768,6 +770,22 @@ mod tests {
 
         assert_eq!(Header::decode(&scratch[..len]), Ok(reply));
         assert_eq!(client.receive_once(&mut scratch), Ok(None));
+    }
+
+    #[test]
+    fn test_shm_abort_precedes_final_read() {
+        let (mut server, mut client) = shm_pair("abort_before_response");
+        let abort = AtomicBool::new(false);
+        let mut scratch = [0; HEADER_SIZE];
+
+        let result = receive_shm_with_control(&mut client, &mut scratch, 5000, &abort, || {
+            abort.store(true, Ordering::Release);
+            server.send(b"late").expect("server send");
+            server.destroy();
+            true
+        });
+        assert_eq!(result, Err(NipcError::Aborted));
+        assert_eq!(client.receive_once(&mut scratch), Ok(Some(4)));
     }
 
     #[test]

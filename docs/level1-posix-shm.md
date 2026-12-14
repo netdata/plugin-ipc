@@ -348,9 +348,14 @@ end, so the socket is the dead-peer signal for both sides:
 - It runs only after a wait slice expires with no message, never while
   messages flow: the server after each idle receive poll (100 ms), the
   client after each idle slice of its response wait (100 ms).
-- A server that sees the peer gone ends the session (freeing the worker
-  and the region). A client fails the in-flight call with a disconnected
-  error.
+- A server that sees the peer gone ends the session and releases the
+  worker and region.
+- When the client detects peer closure after an idle slice, it checks for
+  cancellation and an expired call deadline first. If the call is still
+  live, it checks the response slot once without waiting. The server may
+  have published its reply between the idle wait and the probe. The client
+  validates and consumes that reply as usual. An empty slot means the
+  attempt failed with a disconnected error. Level 2 handles retries.
 - Process liveness (`kill(pid, 0)`) is not used: it is wrong across PID
   namespaces and after PID reuse.
 - Session sockets are close-on-exec, so a child that a consumer forks and
