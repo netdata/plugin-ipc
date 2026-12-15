@@ -454,6 +454,16 @@ func (c *ShmContext) ShmSend(msg []byte) error {
 // On success, returns the number of bytes written to buf.
 // Returns ErrShmMsgTooLarge if the message exceeds len(buf).
 func (c *ShmContext) ShmReceive(buf []byte, timeoutMs uint32) (int, error) {
+	return c.receive(buf, timeoutMs, c.SpinTries, true)
+}
+
+// ShmTryReceive checks the next slot once without waiting.
+// It returns ErrShmTimeout if no message has been published.
+func (c *ShmContext) ShmTryReceive(buf []byte) (int, error) {
+	return c.receive(buf, 0, 0, false)
+}
+
+func (c *ShmContext) receive(buf []byte, timeoutMs, spinTries uint32, wait bool) (int, error) {
 	if c.data == nil {
 		return 0, fmt.Errorf("%w: null context", ErrShmBadParam)
 	}
@@ -489,7 +499,7 @@ func (c *ShmContext) ShmReceive(buf []byte, timeoutMs uint32) (int, error) {
 	// Phase 1: spin. Copy immediately on observing the advance.
 	observed := false
 	var mlen uint32
-	for i := uint32(0); i < c.SpinTries; i++ {
+	for i := uint32(0); i < spinTries; i++ {
 		cur, err := atomicLoadU64(c.data, seqOff)
 		if err != nil {
 			return 0, fmt.Errorf("%w: load seq: %v", ErrShmBadParam, err)
@@ -532,6 +542,10 @@ func (c *ShmContext) ShmReceive(buf []byte, timeoutMs uint32) (int, error) {
 			}
 			if cur >= expectedSeq {
 				break // response arrived
+			}
+
+			if !wait {
+				return 0, ErrShmTimeout
 			}
 
 			// Compute remaining timeout for this futex_wait call

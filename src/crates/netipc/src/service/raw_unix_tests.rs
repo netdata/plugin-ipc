@@ -2142,6 +2142,45 @@ fn test_lookup_request_capacity_reconnects() {
 }
 
 #[test]
+fn test_increment_eighth_retry_and_overflow_cap() {
+    use std::sync::atomic::AtomicU32;
+
+    for overflows in [8, 9] {
+        let svc = unique_service("rs_svc_retry_cap");
+        let attempts = Arc::new(AtomicU32::new(0));
+        let calls = Arc::clone(&attempts);
+        let increment = increment_dispatch_handler();
+        let handler: DispatchHandler = Arc::new(move |request, response| {
+            if calls.fetch_add(1, Ordering::Relaxed) < overflows {
+                return Err(DispatchError::Overflow);
+            }
+            increment(request, response)
+        });
+        let mut scfg = server_config();
+        scfg.max_response_payload_bytes = 0; // Allow capacity to grow on every retry.
+        let _server = TestServer::start_with(&svc, scfg, METHOD_INCREMENT, Some(handler), 1);
+        let mut ccfg = client_config();
+        ccfg.max_response_payload_bytes = 1024;
+        let mut client = increment_client(&svc, ccfg);
+        connect_ready(&mut client);
+
+        let result = client.call_increment(41);
+        let status = client.status();
+        assert_eq!(attempts.load(Ordering::Relaxed), 9);
+        assert_eq!(status.reconnect_count, 8);
+        if overflows == 8 {
+            assert_eq!(result, Ok(42));
+            assert_eq!(status.state, ClientState::Ready);
+            assert_eq!(status.call_count, 1);
+        } else {
+            assert_eq!(result, Err(NipcError::Overflow));
+            assert_eq!(status.state, ClientState::Broken);
+            assert_eq!(status.error_count, 1);
+        }
+    }
+}
+
+#[test]
 fn test_raw_call_overflow_no_growth_stops_bounded() {
     let svc = unique_service("rs_svc_overflow_no_growth");
     let mut scfg = server_config();

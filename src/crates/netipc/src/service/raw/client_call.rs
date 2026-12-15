@@ -315,7 +315,9 @@ impl RawClient {
             if let Some(ref mut shm) = self.shm {
                 let session_fd = self.session.as_ref().map_or(-1, |s| s.fd());
                 let mlen =
-                    receive_posix_shm_with_control(shm, scratch, timeout_ms, &abort, session_fd)?;
+                    receive_posix_shm_with_control(shm, scratch, timeout_ms, &abort, || {
+                        session_fd >= 0 && super::server_session_unix::peer_disconnected(session_fd)
+                    })?;
 
                 if mlen < HEADER_SIZE {
                     return Err(NipcError::Truncated);
@@ -335,13 +337,10 @@ impl RawClient {
         #[cfg(windows)]
         {
             if let Some(ref mut shm) = self.shm {
-                let mlen = receive_win_shm_with_control(
-                    shm,
-                    scratch,
-                    timeout_ms,
-                    &abort,
-                    self.session.as_ref(),
-                )?;
+                let session = self.session.as_ref();
+                let mlen = receive_win_shm_with_control(shm, scratch, timeout_ms, &abort, || {
+                    session.is_some_and(super::server_session_windows::peer_disconnected)
+                })?;
 
                 if mlen < HEADER_SIZE {
                     return Err(NipcError::Truncated);
@@ -486,9 +485,8 @@ fn receive_posix_shm_with_control(
     scratch: &mut [u8],
     timeout_ms: u32,
     abort: &AtomicBool,
-    session_fd: i32,
+    mut peer_gone: impl FnMut() -> bool,
 ) -> Result<usize, NipcError> {
-    use super::server_session_unix::peer_disconnected;
     use crate::transport::shm::ShmError;
 
     let deadline = receive_deadline(timeout_ms);
@@ -497,17 +495,29 @@ fn receive_posix_shm_with_control(
         match shm.receive(scratch, wait_ms) {
             Ok(mlen) => return Ok(mlen),
             Err(ShmError::Timeout) => {
-                // Only an idle slice pays for the probe.
-                if session_fd >= 0 && peer_disconnected(session_fd) {
-                    return Err(NipcError::Disconnected);
+                if peer_gone() {
+                    receive_wait_slice_ms(deadline, abort)?;
+                    // The peer may have published a response after the idle wait.
+                    return shm
+                        .receive_once(scratch)
+                        .map_err(map_posix_shm_receive_error)?
+                        .ok_or(NipcError::Disconnected);
                 }
-                continue;
             }
-            Err(ShmError::MsgTooLarge) => return Err(NipcError::Overflow),
-            // A zero-length or corrupt slot is a truncated message.
-            Err(ShmError::BadHeader) => return Err(NipcError::Truncated),
-            Err(_) => return Err(NipcError::Transport),
+            Err(err) => return Err(map_posix_shm_receive_error(err)),
         }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn map_posix_shm_receive_error(err: crate::transport::shm::ShmError) -> NipcError {
+    use crate::transport::shm::ShmError;
+
+    match err {
+        ShmError::MsgTooLarge => NipcError::Overflow,
+        // A zero-length or corrupt slot is a truncated message.
+        ShmError::BadHeader => NipcError::Truncated,
+        _ => NipcError::Transport,
     }
 }
 
@@ -517,23 +527,18 @@ fn receive_win_shm_with_control(
     scratch: &mut [u8],
     timeout_ms: u32,
     abort: &AtomicBool,
-    session: Option<&crate::transport::windows::NpSession>,
+    mut peer_gone: impl FnMut() -> bool,
 ) -> Result<usize, NipcError> {
     use crate::transport::win_shm::WinShmError;
-
-    let peer_gone = || session.is_some_and(super::server_session_windows::peer_disconnected);
 
     if abort.load(Ordering::Acquire) {
         return Err(NipcError::Aborted);
     }
-    match shm.receive_ready(scratch) {
-        Ok(Some(mlen)) => return Ok(mlen),
-        Ok(None) => {}
-        Err(WinShmError::MsgTooLarge) => return Err(NipcError::Overflow),
-        Err(WinShmError::Disconnected) => return Err(NipcError::Disconnected),
-        // A zero-length or corrupt slot is a truncated message.
-        Err(WinShmError::BadHeader) => return Err(NipcError::Truncated),
-        Err(_) => return Err(NipcError::Transport),
+    if let Some(mlen) = shm
+        .receive_ready(scratch)
+        .map_err(map_win_shm_receive_error)?
+    {
+        return Ok(mlen);
     }
 
     let deadline = receive_deadline(timeout_ms);
@@ -542,17 +547,30 @@ fn receive_win_shm_with_control(
         match shm.receive(scratch, wait_ms) {
             Ok(mlen) => return Ok(mlen),
             Err(WinShmError::Timeout) => {
-                // Only an idle slice pays for the probe.
                 if peer_gone() {
-                    return Err(NipcError::Disconnected);
+                    receive_wait_slice_ms(deadline, abort)?;
+                    // The peer may have published a response after the idle wait.
+                    return shm
+                        .receive_once(scratch)
+                        .map_err(map_win_shm_receive_error)?
+                        .ok_or(NipcError::Disconnected);
                 }
-                continue;
             }
-            Err(WinShmError::MsgTooLarge) => return Err(NipcError::Overflow),
-            Err(WinShmError::Disconnected) => return Err(NipcError::Disconnected),
-            Err(WinShmError::BadHeader) => return Err(NipcError::Truncated),
-            Err(_) => return Err(NipcError::Transport),
+            Err(err) => return Err(map_win_shm_receive_error(err)),
         }
+    }
+}
+
+#[cfg(windows)]
+fn map_win_shm_receive_error(err: crate::transport::win_shm::WinShmError) -> NipcError {
+    use crate::transport::win_shm::WinShmError;
+
+    match err {
+        WinShmError::MsgTooLarge => NipcError::Overflow,
+        WinShmError::Disconnected => NipcError::Disconnected,
+        // A zero-length or corrupt slot is a truncated message.
+        WinShmError::BadHeader => NipcError::Truncated,
+        _ => NipcError::Transport,
     }
 }
 
@@ -661,24 +679,48 @@ fn map_np_receive_error(
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(all(test, any(target_os = "linux", target_os = "freebsd", windows)))]
 mod tests {
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    use super::receive_posix_shm_with_control as receive_shm_with_control;
+    #[cfg(windows)]
+    use super::receive_win_shm_with_control as receive_shm_with_control;
     use super::*;
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    use crate::transport::shm::ShmContext;
+    #[cfg(windows)]
     use crate::transport::win_shm::{PROFILE_HYBRID, WinShmContext};
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-    static RAW_WIN_SHM_TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
+    static RAW_SHM_TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-    fn win_shm_pair(prefix: &str) -> (WinShmContext, WinShmContext) {
-        let id = RAW_WIN_SHM_TEST_COUNTER.fetch_add(1, Ordering::Relaxed) + 1;
-        let run_dir = std::env::temp_dir().join("nipc_raw_win_shm_rust_test");
-        let _ = std::fs::create_dir_all(&run_dir);
+    fn shm_test_location(prefix: &str) -> (String, String, u64) {
+        let id = RAW_SHM_TEST_COUNTER.fetch_add(1, Ordering::Relaxed) + 1;
+        let run_dir = std::env::temp_dir().join("nipc_raw_shm_rust_test");
+        std::fs::create_dir_all(&run_dir).expect("create test run directory");
         let service = format!("{}_{}_{}", prefix, std::process::id(), id);
+        (run_dir.display().to_string(), service, id)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    fn shm_pair(prefix: &str) -> (ShmContext, ShmContext) {
+        let (run_dir, service, session_id) = shm_test_location(prefix);
+        let server = ShmContext::server_create(&run_dir, &service, session_id, 4096, 4096)
+            .expect("server_create");
+        let client =
+            ShmContext::client_attach(&run_dir, &service, session_id).expect("client_attach");
+
+        (server, client)
+    }
+
+    #[cfg(windows)]
+    fn shm_pair(prefix: &str) -> (WinShmContext, WinShmContext) {
+        let (run_dir, service, id) = shm_test_location(prefix);
         let auth_token = 0xfeed_0000 + id;
         let session_id = 0x1000 + id;
 
         let server = WinShmContext::server_create(
-            &run_dir.display().to_string(),
+            &run_dir,
             &service,
             auth_token,
             session_id,
@@ -688,7 +730,7 @@ mod tests {
         )
         .expect("server_create");
         let client = WinShmContext::client_attach(
-            &run_dir.display().to_string(),
+            &run_dir,
             &service,
             auth_token,
             session_id,
@@ -700,13 +742,76 @@ mod tests {
     }
 
     #[test]
+    fn test_shm_receive_published_response_after_idle_slice_disconnect() {
+        let (mut server, mut client) = shm_pair("late_response");
+        let abort = AtomicBool::new(false);
+        let mut scratch = [0; HEADER_SIZE];
+        let mut message = [0; HEADER_SIZE];
+        let reply = Header {
+            magic: MAGIC_MSG,
+            version: VERSION,
+            header_len: protocol::HEADER_LEN,
+            kind: KIND_RESPONSE,
+            code: protocol::METHOD_INCREMENT,
+            transport_status: STATUS_LIMIT_EXCEEDED,
+            item_count: 1,
+            message_id: 1,
+            ..Header::default()
+        };
+        reply.encode(&mut message);
+
+        // Publish and close at the probe, after the initial receive has timed out.
+        let len = receive_shm_with_control(&mut client, &mut scratch, 5000, &abort, || {
+            server.send(&message).expect("server send");
+            server.destroy();
+            true
+        })
+        .expect("published response must survive the disconnect");
+
+        assert_eq!(Header::decode(&scratch[..len]), Ok(reply));
+        assert_eq!(client.receive_once(&mut scratch), Ok(None));
+    }
+
+    #[test]
+    fn test_shm_abort_precedes_final_read() {
+        let (mut server, mut client) = shm_pair("abort_before_response");
+        let abort = AtomicBool::new(false);
+        let mut scratch = [0; HEADER_SIZE];
+
+        let result = receive_shm_with_control(&mut client, &mut scratch, 5000, &abort, || {
+            abort.store(true, Ordering::Release);
+            server.send(b"late").expect("server send");
+            server.destroy();
+            true
+        });
+        assert_eq!(result, Err(NipcError::Aborted));
+        assert_eq!(client.receive_once(&mut scratch), Ok(Some(4)));
+    }
+
+    #[test]
+    fn test_shm_receive_empty_slot_after_idle_slice_disconnect() {
+        let (mut server, mut client) = shm_pair("empty_response");
+        let abort = AtomicBool::new(false);
+        let mut scratch = [0; HEADER_SIZE];
+
+        assert_eq!(
+            receive_shm_with_control(&mut client, &mut scratch, 5000, &abort, || {
+                server.destroy();
+                true
+            }),
+            Err(NipcError::Disconnected)
+        );
+    }
+
+    #[test]
+    #[cfg(windows)]
     fn test_receive_win_shm_with_control_fast_path_and_fallbacks_windows() {
-        let (mut server, mut client) = win_shm_pair("rs_raw_win_shm_ready");
+        let (mut server, mut client) = shm_pair("rs_raw_win_shm_ready");
         let abort = AtomicBool::new(false);
         let mut scratch = [0u8; 128];
 
         server.send(b"response").expect("server send");
-        let len = receive_win_shm_with_control(&mut client, &mut scratch, 100, &abort, None)
+        let len = receive_win_shm_with_control(&mut client, &mut scratch, 100, &abort, || false)
             .expect("receive ready response");
         assert_eq!(len, 8);
         assert_eq!(&scratch[..len], b"response");
@@ -714,29 +819,29 @@ mod tests {
         client.close();
         server.destroy();
 
-        let (mut server, mut client) = win_shm_pair("rs_raw_win_shm_abort");
+        let (mut server, mut client) = shm_pair("rs_raw_win_shm_abort");
         let abort = AtomicBool::new(true);
         assert_eq!(
-            receive_win_shm_with_control(&mut client, &mut scratch, 100, &abort, None),
+            receive_win_shm_with_control(&mut client, &mut scratch, 100, &abort, || false),
             Err(NipcError::Aborted)
         );
         client.close();
         server.destroy();
 
-        let (mut server, mut client) = win_shm_pair("rs_raw_win_shm_timeout");
+        let (mut server, mut client) = shm_pair("rs_raw_win_shm_timeout");
         let abort = AtomicBool::new(false);
         assert_eq!(
-            receive_win_shm_with_control(&mut client, &mut scratch, 1, &abort, None),
+            receive_win_shm_with_control(&mut client, &mut scratch, 1, &abort, || false),
             Err(NipcError::Timeout)
         );
         client.close();
         server.destroy();
 
-        let (mut server, mut client) = win_shm_pair("rs_raw_win_shm_close");
+        let (mut server, mut client) = shm_pair("rs_raw_win_shm_close");
         let abort = AtomicBool::new(false);
         server.destroy();
         assert_eq!(
-            receive_win_shm_with_control(&mut client, &mut scratch, 100, &abort, None),
+            receive_win_shm_with_control(&mut client, &mut scratch, 100, &abort, || false),
             Err(NipcError::Disconnected)
         );
         client.close();

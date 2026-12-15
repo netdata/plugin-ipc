@@ -48,5 +48,10 @@ func (c *ShmContext) ShmReceive(buf []byte, timeoutMs uint32) (int, error) {
 	return 0, ErrShmUnsupported
 }
 
+// ShmTryReceive reports that SHM is not supported here.
+func (c *ShmContext) ShmTryReceive(buf []byte) (int, error) {
+	return 0, ErrShmUnsupported
+}
+
 // ShmCleanupStale does nothing: no regions are ever created here.
 func ShmCleanupStale(runDir, serviceName string) {}

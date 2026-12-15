@@ -47,6 +47,7 @@ type Client struct {
 	abortRequested                atomic.Bool
 	abortMu                       sync.Mutex
 	abortCh                       chan struct{}
+	beforeShmProbe                func() // test hook after an idle SHM receive
 	// shmAttachTimeout bounds the SHM attach retry after negotiation;
 	// tests shorten it per instance.
 	shmAttachTimeout time.Duration
@@ -287,14 +288,24 @@ func (c *Client) transportReceiveWithControl(timeoutMs uint32, abortCh <-chan st
 			}
 
 			mlen, err := c.shm.WinShmReceive(scratch, waitMs)
-			if err != nil {
-				if errors.Is(err, windows.ErrWinShmTimeout) {
-					// Only an idle slice pays for the probe.
-					if c.session != nil && pipePeerDisconnected(c.session) {
-						return protocol.Header{}, nil, protocol.ErrDisconnected
-					}
+			if err != nil && errors.Is(err, windows.ErrWinShmTimeout) {
+				if c.beforeShmProbe != nil {
+					c.beforeShmProbe()
+				}
+				if c.session == nil || !pipePeerDisconnected(c.session) {
 					continue
 				}
+				if controlErr := checkFinalShmRead(abortCh, timeoutMs, deadline); controlErr != nil {
+					return protocol.Header{}, nil, controlErr
+				}
+				// The server may have published its final reply between the idle
+				// slice and the close. Consume it before reporting disconnection.
+				mlen, err = c.shm.WinShmTryReceive(scratch)
+				if errors.Is(err, windows.ErrWinShmTimeout) {
+					return protocol.Header{}, nil, protocol.ErrDisconnected
+				}
+			}
+			if err != nil {
 				if errors.Is(err, windows.ErrWinShmDisconnected) {
 					return protocol.Header{}, nil, protocol.ErrDisconnected
 				}

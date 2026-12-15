@@ -944,7 +944,20 @@ impl WinShmContext {
     }
 
     /// Try the spin-only receive path without entering kernel wait/deadline work.
+    #[inline]
     pub(crate) fn receive_ready(&mut self, buf: &mut [u8]) -> Result<Option<usize>, WinShmError> {
+        self.receive_ready_inner::<true>(buf)
+    }
+
+    /// Check once for a published message without spinning or waiting.
+    pub(crate) fn receive_once(&mut self, buf: &mut [u8]) -> Result<Option<usize>, WinShmError> {
+        self.receive_ready_inner::<false>(buf)
+    }
+
+    fn receive_ready_inner<const SPIN: bool>(
+        &mut self,
+        buf: &mut [u8],
+    ) -> Result<Option<usize>, WinShmError> {
         if self.base.is_null() {
             return Err(WinShmError::BadParam("null context".into()));
         }
@@ -971,7 +984,8 @@ impl WinShmContext {
 
         let max_copy = std::cmp::min(buf.len(), area_cap as usize);
 
-        for _ in 0..self.spin_tries {
+        let checks = if SPIN { self.spin_tries } else { 1 };
+        for _ in 0..checks {
             let Some(mlen) = self.copy_observed_message(
                 buf,
                 seq_off,
@@ -981,7 +995,9 @@ impl WinShmContext {
                 max_copy,
             )?
             else {
-                cpu_relax();
+                if SPIN {
+                    cpu_relax();
+                }
                 continue;
             };
 

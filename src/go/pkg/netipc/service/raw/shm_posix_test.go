@@ -821,3 +821,14 @@ func TestUnixClientTransportReceiveShmRejectsBadHeader(t *testing.T) {
 		t.Fatalf("transportReceive bad SHM header = %v, want %v", err, protocol.ErrBadMagic)
 	}
 }
+
+func newShmClosePair(t *testing.T, handler DispatchHandler) (*Server, *Client) {
+	t.Helper()
+	svc := uniqueUnixService("go_close_at_slice")
+	ts := startTestServerUnixWithConfig(svc, testUnixShmServerConfig(), protocol.MethodIncrement, handler)
+	t.Cleanup(ts.stop)
+	client := NewIncrementClient(testRunDir, svc, testUnixShmClientConfig())
+	t.Cleanup(client.Close)
+	refreshUnixClientReady(t, client)
+	return ts.server, client
+}

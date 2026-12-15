@@ -521,6 +521,9 @@ void nipc_server_set_event_hook_for_tests(nipc_managed_server_t *server,
 void nipc_client_set_shm_attach_timeout_for_tests(nipc_client_ctx_t *ctx,
                                                   uint32_t timeout_ms);
 
+/* Report an idle SHM receive slice before the same thread probes the peer. */
+void nipc_client_set_shm_idle_hook_for_tests(void (*hook)(void *user), void *user);
+
 nipc_error_t nipc_apps_lookup_remaining_timeout_for_tests(
     nipc_client_ctx_t *ctx, uint64_t deadline_ms, uint32_t *timeout_out);
 nipc_error_t nipc_cgroups_lookup_remaining_timeout_for_tests(

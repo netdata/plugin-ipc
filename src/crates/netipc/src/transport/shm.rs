@@ -518,7 +518,24 @@ impl ShmContext {
     ///
     /// On success, returns the number of bytes written to `buf`.
     /// Returns `MsgTooLarge` if the message exceeds `buf.len()`.
+    #[inline]
     pub fn receive(&mut self, buf: &mut [u8], timeout_ms: u32) -> Result<usize, ShmError> {
+        self.receive_inner::<true>(buf, timeout_ms)
+    }
+
+    /// Check once for a published message without spinning or waiting.
+    pub(crate) fn receive_once(&mut self, buf: &mut [u8]) -> Result<Option<usize>, ShmError> {
+        match self.receive_inner::<false>(buf, 0) {
+            Err(ShmError::Timeout) => Ok(None),
+            received => received.map(Some),
+        }
+    }
+
+    fn receive_inner<const WAIT: bool>(
+        &mut self,
+        buf: &mut [u8],
+        timeout_ms: u32,
+    ) -> Result<usize, ShmError> {
         if self.base.is_null() {
             return Err(ShmError::BadParam("null context".into()));
         }
@@ -551,7 +568,8 @@ impl ShmContext {
         // Phase 1: spin. Copy immediately on observing the advance.
         let mut observed = false;
         let mut mlen = 0usize;
-        for _ in 0..self.spin_tries {
+        let checks = if WAIT { self.spin_tries } else { 1 };
+        for _ in 0..checks {
             let cur = atomic_load_u64(self.base, seq_off);
             if cur >= expected_seq {
                 mlen = atomic_load_u32(self.base, len_off) as usize;
@@ -567,7 +585,9 @@ impl ShmContext {
                 observed = true;
                 break;
             }
-            cpu_relax();
+            if WAIT {
+                cpu_relax();
+            }
         }
 
         // Phase 2: futex wait with deadline-based retry loop.
@@ -577,6 +597,9 @@ impl ShmContext {
         // Computes a wall-clock deadline so total wait never exceeds
         // timeout_ms regardless of retries.
         if !observed {
+            if !WAIT {
+                return Err(ShmError::Timeout);
+            }
             let deadline_ns: u64 = if timeout_ms > 0 {
                 let mut ts = libc::timespec::default();
                 unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };

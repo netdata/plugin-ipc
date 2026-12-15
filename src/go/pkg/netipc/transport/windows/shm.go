@@ -613,6 +613,16 @@ func (c *WinShmContext) WinShmSend(msg []byte) error {
 
 // WinShmReceive receives a message into the caller-provided buffer.
 func (c *WinShmContext) WinShmReceive(buf []byte, timeoutMs uint32) (int, error) {
+	return c.receive(buf, timeoutMs, c.SpinTries, true)
+}
+
+// WinShmTryReceive checks the next slot once without waiting.
+// It returns ErrWinShmTimeout if no message has been published.
+func (c *WinShmContext) WinShmTryReceive(buf []byte) (int, error) {
+	return c.receive(buf, 0, 0, false)
+}
+
+func (c *WinShmContext) receive(buf []byte, timeoutMs, spinTries uint32, wait bool) (int, error) {
 	if c.base == 0 {
 		return 0, fmt.Errorf("%w: null context", ErrWinShmBadParam)
 	}
@@ -657,7 +667,7 @@ func (c *WinShmContext) WinShmReceive(buf []byte, timeoutMs uint32) (int, error)
 	// Phase 1: spin
 	observed := false
 	var mlen int32
-	for i := uint32(0); i < c.SpinTries; i++ {
+	for i := uint32(0); i < spinTries; i++ {
 		var ok bool
 		var err error
 		mlen, ok, err = winShmCopyObserved(data, seqOff, lenOff, expectedSeq, areaOff, maxCopy, buf)
@@ -673,7 +683,17 @@ func (c *WinShmContext) WinShmReceive(buf []byte, timeoutMs uint32) (int, error)
 
 	// Phase 2: kernel wait or busy-wait
 	if !observed {
-		if c.profile == WinShmProfileHybrid {
+		if !wait {
+			var ok bool
+			var err error
+			mlen, ok, err = winShmCopyObserved(data, seqOff, lenOff, expectedSeq, areaOff, maxCopy, buf)
+			if err != nil {
+				return 0, err
+			}
+			if !ok {
+				return 0, ErrWinShmTimeout
+			}
+		} else if c.profile == WinShmProfileHybrid {
 			deadlineMs := uint32(_INFINITE)
 			if timeoutMs > 0 {
 				deadlineMs = timeoutMs

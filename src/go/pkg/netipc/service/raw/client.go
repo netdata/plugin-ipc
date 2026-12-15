@@ -88,6 +88,20 @@ func (c *Client) callReconnectFailure(err error) error {
 	return err
 }
 
+// A peer can close while the last receive slice consumes the call budget
+// or the caller cancels. Recheck both before accepting a late publication.
+func checkFinalShmRead(abortCh <-chan struct{}, timeoutMs uint32, deadline int64) error {
+	select {
+	case <-abortCh:
+		return protocol.ErrAborted
+	default:
+	}
+	if timeoutMs != 0 && monotime.Now() >= deadline {
+		return protocol.ErrTimeout
+	}
+	return nil
+}
+
 func (c *Client) abortSignal() <-chan struct{} {
 	c.abortMu.Lock()
 	ch := c.abortCh

@@ -31,6 +31,8 @@ typedef nipc_error_t (*nipc_service_common_transport_receive_fn)(
     nipc_client_ctx_t *ctx, void *buf, size_t buf_size, nipc_header_t *hdr_out,
     const void **payload_out, size_t *payload_len_out, uint32_t timeout_ms);
 
+void nipc_service_common_report_shm_idle_for_tests(void);
+
 typedef struct {
   void (*disconnect)(nipc_client_ctx_t *ctx);
   /* Both connect within the time left on ctx->op_deadline_ms. */
